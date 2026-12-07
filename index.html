@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#173f5f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="名片">
+<title>名片會面紀錄</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-512.png">
+<style>
+:root{--bg:#f6f4ee;--ink:#1d2a33;--mute:#5d6b75;--brand:#173f5f;--acc:#d6782e;--card:#fff;--line:#e2ded3}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a22;--ink:#e9eef1;--mute:#9aa9b3;--brand:#2b6a96;--card:#16242e;--line:#26363f}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;min-height:100vh}
+header{background:var(--brand);color:#fff;padding:calc(env(safe-area-inset-top) + 14px) 18px 14px;display:flex;align-items:center;gap:12px}
+header img{width:34px;height:34px;border-radius:8px}
+header h1{font-size:19px;margin:0;font-weight:600;flex:1}
+header small{opacity:.7;font-size:12px}
+main{max-width:640px;margin:0 auto;padding:18px 16px calc(env(safe-area-inset-bottom) + 28px)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
+.card h2{font-size:17px;margin:0 0 8px}
+.mute{color:var(--mute);font-size:14px}
+button{font:inherit;min-height:46px;padding:0 18px;border-radius:10px;border:0;background:var(--brand);color:#fff;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--brand);border:1px solid var(--line)}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.5}
+.who{display:flex;align-items:center;gap:12px}
+.who img{width:48px;height:48px;border-radius:50%;background:var(--line)}
+.who b{font-size:18px;display:block}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.tag{border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:14px;background:var(--bg)}
+.tag i{font-style:normal;color:var(--mute);margin-left:6px;font-size:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.err{color:#b3261e}
+ol{padding-left:22px;margin:8px 0}
+code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:13px;overflow-wrap:anywhere}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header><img src="icon-192.png" alt=""><h1>名片會面紀錄</h1><small id="ver">階段 0</small></header>
+<main>
+  <section class="card hide" id="setup">
+    <h2>尚未設定 Google 用戶端 ID</h2>
+    <p class="mute">請在 Google Cloud 主控台建立「網頁應用程式」類型的 OAuth 用戶端 ID，填入 <code>config.js</code> 的 <code>GOOGLE_CLIENT_ID</code>。</p>
+    <ol class="mute">
+      <li>授權的 JavaScript 來源加入 <code id="origin"></code></li>
+      <li>OAuth 同意畫面的測試使用者只加您自己的帳號</li>
+    </ol>
+  </section>
+
+  <section class="card hide" id="signin">
+    <h2>登入 Google</h2>
+    <p class="mute">登入後 App 會讀取您的 Google 聯絡人標籤。資料只在您的手機與 Google 帳號之間傳送。</p>
+    <div class="row"><button id="btnIn" disabled>用 Google 登入</button></div>
+    <p class="err" id="err"></p>
+  </section>
+
+  <section class="hide" id="home">
+    <div class="card">
+      <div class="who"><img id="avatar" alt=""><div><b id="name"></b><span class="mute" id="email"></span></div></div>
+      <div class="row"><button class="ghost" id="btnOut">登出</button></div>
+    </div>
+    <div class="card">
+      <h2>聯絡人標籤</h2>
+      <p class="mute" id="tagNote">讀取中…</p>
+      <div class="tags" id="tags"></div>
+      <div class="row"><button class="ghost" id="btnReload">重新讀取</button></div>
+    </div>
+  </section>
+</main>
+
+<script src="config.js"></script>
+<script>
+{
+const CLIENT_ID = (window.APP_CONFIG || {}).GOOGLE_CLIENT_ID || '';
+const SCOPES = 'openid email profile https://www.googleapis.com/auth/contacts';
+const $ = id => document.getElementById(id);
+const show = id => { for (const s of ['setup','signin','home']) $(s).classList.toggle('hide', s !== id); };
+let token = null, tokenClient = null;
+
+function saveToken(t, expiresIn){
+  token = t;
+  try { sessionStorage.setItem('tk', JSON.stringify({t, exp: Date.now() + (expiresIn - 60) * 1000})); } catch(e){}
+}
+function loadToken(){
+  try { const o = JSON.parse(sessionStorage.getItem('tk') || 'null'); if (o && o.exp > Date.now()) return o.t; } catch(e){}
+  return null;
+}
+
+async function api(url){
+  const r = await fetch(url, {headers: {Authorization: 'Bearer ' + token}});
+  if (r.status === 401) { token = null; try{sessionStorage.removeItem('tk')}catch(e){}; show('signin'); throw new Error('登入已過期，請重新登入'); }
+  if (!r.ok) throw new Error('Google 回應錯誤 ' + r.status);
+  return r.json();
+}
+
+async function loadMe(){
+  const me = await api('https://people.googleapis.com/v1/people/me?personFields=names,emailAddresses,photos');
+  $('name').textContent = (me.names && me.names[0] && me.names[0].displayName) || '（未命名）';
+  $('email').textContent = (me.emailAddresses && me.emailAddresses[0] && me.emailAddresses[0].value) || '';
+  const p = me.photos && me.photos[0] && me.photos[0].url;
+  if (p && p.startsWith('https://')) $('avatar').src = p;
+}
+
+async function loadTags(){
+  $('tagNote').textContent = '讀取中…';
+  const box = $('tags'); box.textContent = '';
+  const res = await api('https://people.googleapis.com/v1/contactGroups?pageSize=1000&groupFields=name,groupType,memberCount');
+  const tags = (res.contactGroups || []).filter(g => g.groupType === 'USER_CONTACT_GROUP')
+    .sort((a, b) => (a.formattedName || a.name).localeCompare(b.formattedName || b.name, 'zh-Hant'));
+  $('tagNote').textContent = tags.length ? `共 ${tags.length} 個標籤，之後存名片時直接從這裡選。` : '您的 Google 聯絡人目前沒有標籤。';
+  for (const g of tags) {
+    const s = document.createElement('span'); s.className = 'tag';
+    s.textContent = g.formattedName || g.name;
+    const i = document.createElement('i'); i.textContent = (g.memberCount || 0) + ' 人';
+    s.appendChild(i); box.appendChild(s);
+  }
+}
+
+async function enter(){
+  show('home');
+  try { await Promise.all([loadMe(), loadTags()]); }
+  catch(e){ $('tagNote').textContent = e.message; }
+}
+
+function initGis(){
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID, scope: SCOPES,
+    callback: r => {
+      if (r.error) { $('err').textContent = '登入失敗：' + r.error; return; }
+      saveToken(r.access_token, Number(r.expires_in) || 3600); $('err').textContent = ''; enter();
+    }
+  });
+  $('btnIn').disabled = false;
+}
+
+$('btnIn').addEventListener('click', () => tokenClient && tokenClient.requestAccessToken({prompt: ''}));
+$('btnOut').addEventListener('click', () => {
+  if (token && window.google) google.accounts.oauth2.revoke(token, () => {});
+  token = null; try{sessionStorage.removeItem('tk')}catch(e){}; show('signin');
+});
+$('btnReload').addEventListener('click', () => loadTags().catch(e => $('tagNote').textContent = e.message));
+
+$('origin').textContent = location.origin;
+if (!CLIENT_ID) { show('setup'); }
+else {
+  token = loadToken();
+  const s = document.createElement('script');
+  s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = initGis;
+  s.onerror = () => { $('err').textContent = '無法載入 Google 登入，請確認網路。'; };
+  document.head.appendChild(s);
+  if (token) enter(); else show('signin');
+}
+
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+</script>
+</body>
+</html>
