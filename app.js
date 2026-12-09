@@ -1,5 +1,14 @@
 'use strict';
 {
+/* ================= 版本 ================= */
+const APP_VERSION = '2.1.0';
+const APP_DATE = '2026-12-09';
+const CHANGES = [
+  'v2.1.0（2026-12-09）：人物與會面可編輯、補充檔案照片；AI 依附件整理人事時地物；手機端資料快取與定時同步；圖片快取；相關人物；版本資訊',
+  'v2.0.0（2026-12-08）：手機暫存、背景辨識與上傳、名片轉向、原始照片、會面紀錄、查詢、人物時間軸',
+  'v1.0.0（2026-12-07）：拍名片、AI 辨識、標籤、存到聯絡人與雲端'
+];
+
 /* ================= 設定 ================= */
 const CFG = window.APP_CONFIG || {};
 const CLIENT_ID = CFG.GOOGLE_CLIENT_ID || '';
@@ -8,19 +17,26 @@ const SCOPE_CONTACTS = 'https://www.googleapis.com/auth/contacts';
 const SCOPE_DRIVE = 'https://www.googleapis.com/auth/drive.file';
 const SCOPE_CAL = 'https://www.googleapis.com/auth/calendar.events';
 const SCOPES = ['openid', 'email', 'profile', SCOPE_CONTACTS, SCOPE_DRIVE, SCOPE_CAL];
-const ROOT = '名片App', IMG_DIR = '名片圖', ORIG_DIR = '名片原始照片', MEET_DIR = '會面', SHEET_NAME = '名片會面資料庫';
+const ROOT = '名片App', IMG_DIR = '名片圖', ORIG_DIR = '名片原始照片', MEET_DIR = '會面', PPL_DIR = '人物檔案', SHEET_NAME = '名片會面資料庫';
 const SHEETS = {
-  '人物': ['ID', '姓名', '英文名', 'Google聯絡人ID', '標籤', '備註', '建立時間'],
+  '人物': ['ID', '姓名', '英文名', 'Google聯絡人ID', '標籤', '備註', '建立時間', '更新時間'],
   '名片': ['ID', '人物ID', '姓名', '單位', '部門', '職稱', '電話', 'Email', '地址', '網址', '正面圖ID', '反面圖ID', '取得日期', 'AI原始結果', '原始照片ID'],
-  '會面': ['ID', '日期時間', '地點', '主題', '談話內容', 'AI摘要', 'Google日曆事件ID', '時長(分)'],
+  '會面': ['ID', '日期時間', '地點', '主題', '談話內容', 'AI摘要', 'Google日曆事件ID', '時長(分)', '更新時間'],
   '會面參與者': ['會面ID', '人物ID'],
-  '附件': ['ID', '會面ID', '類型', '雲端硬碟檔案ID', 'AI轉出文字', '檔名'],
+  '附件': ['ID', '會面ID', '類型', '雲端硬碟檔案ID', 'AI轉出文字', '檔名', '人物ID', '建立時間'],
+  '關係': ['ID', '人物ID_A', '人物ID_B', '關係', '備註', '建立時間'],
   '標籤': ['名稱', 'Google聯絡人群組ID']
 };
+const SKEY = { '人物': 'people', '名片': 'cards', '會面': 'meets', '會面參與者': 'parts', '附件': 'atts', '關係': 'rels' };
+const LOAD = ['人物', '名片', '會面', '會面參與者', '附件', '關係'];
 const PHONE_LABEL = { mobile: '手機', work: '公司', fax: '傳真', home: '住家', other: '其他' };
+// 關係是「B 是 A 的 ○○」；從 B 的頁面看要換成相反的稱呼
+const REL_TYPES = ['認識', '同事', '朋友', '合作夥伴', '上司', '部屬', '介紹人', '經他介紹', '親屬', '其他'];
+const REL_INV = { '上司': '部屬', '部屬': '上司', '介紹人': '經他介紹', '經他介紹': '介紹人' };
 const PEOPLE = 'https://people.googleapis.com/v1/';
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
+const SYNC_EVERY = 15 * 60000, SYNC_ON_RETURN = 5 * 60000, IMG_CACHE_MAX = 200 * 1048576;
 
 /* ================= 小工具 ================= */
 const $ = id => document.getElementById(id);
@@ -31,19 +47,34 @@ const today = () => ymd(new Date());
 const nowHM = () => { const d = new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
 const nowStr = () => today() + ' ' + nowHM();
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+let seqN = 0; const seq = () => Date.now() * 1000 + (seqN++ % 1000);
 const driveLink = id => 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view';
 const digits = s => { let d = String(s || '').replace(/#.*$/, '').replace(/\D/g, ''); if (d.startsWith('886')) d = '0' + d.slice(3); return d; };
 const norm = s => String(s || '').replace(/\s+/g, '').toLowerCase();
+const fmtTime = t => { if (!t) return '尚未'; const d = new Date(t); return ymd(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
+const attType = mime => /^image\//.test(mime) ? '照片' : /^audio\//.test(mime) ? '錄音' : '文件';
 let stT;
-function status(msg, ms) { const s = $('status'); s.textContent = msg; s.classList.remove('hide'); clearTimeout(stT); if (ms) stT = setTimeout(() => s.classList.add('hide'), ms); }
+function status(msg, ms) { const s = $('status'); s.textContent = msg; s.classList.toggle('hide', !msg); clearTimeout(stT); if (ms) stT = setTimeout(() => s.classList.add('hide'), ms); }
 function loginErr() { const e = new Error('Google 登入已過期'); e.login = true; return e; }
+function confirmInline(b, msg) {
+  if (b.dataset.armed) { delete b.dataset.armed; b.textContent = b.dataset.label; return true; }
+  b.dataset.label = b.textContent; b.dataset.armed = '1'; b.textContent = msg;
+  setTimeout(() => { if (b.dataset.armed) { delete b.dataset.armed; b.textContent = b.dataset.label; } }, 3000);
+  return false;
+}
 
 /* ================= 手機暫存（IndexedDB） ================= */
 const DB = (() => {
   let p;
   const open = () => p || (p = new Promise((res, rej) => {
-    const r = indexedDB.open('bcm', 1);
-    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('photos', { keyPath: 'id' }); d.createObjectStore('items', { keyPath: 'id' }); };
+    const r = indexedDB.open('bcm', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result, have = d.objectStoreNames;
+      if (!have.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
+      if (!have.contains('items')) d.createObjectStore('items', { keyPath: 'id' });
+      if (!have.contains('cache')) d.createObjectStore('cache', { keyPath: 'k' });
+      if (!have.contains('imgs')) d.createObjectStore('imgs', { keyPath: 'id' });
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   }));
   const run = async (store, mode, fn) => {
@@ -58,13 +89,14 @@ const DB = (() => {
     put: (s, v) => run(s, 'readwrite', o => o.put(v)),
     get: (s, k) => run(s, 'readonly', o => o.get(k)),
     del: (s, k) => run(s, 'readwrite', o => o.delete(k)),
-    all: s => run(s, 'readonly', o => o.getAll())
+    all: s => run(s, 'readonly', o => o.getAll()),
+    clear: s => run(s, 'readwrite', o => o.clear())
   };
 })();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 /* ================= 登入 ================= */
-let token = null, tokenExp = 0, tokenScope = '', tokenClient = null, ready = false;
+let token = null, tokenExp = 0, tokenScope = '', tokenClient = null;
 function saveToken(t, sec, scope) {
   token = t; tokenExp = Date.now() + (sec - 60) * 1000; tokenScope = scope || '';
   try { localStorage.setItem('tk', JSON.stringify({ t, exp: tokenExp, scope: tokenScope })); } catch (e) {}
@@ -82,17 +114,17 @@ function dropToken() {
   if (everLoggedIn()) $('loginBar').classList.remove('hide'); else show('signin');
 }
 function checkExpiry() { if (token && Date.now() > tokenExp) dropToken(); }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkExpiry(); pumpScan(); pumpSave(); } });
-setInterval(checkExpiry, 30000);
 
 async function gfetch(url, opt = {}) {
   checkExpiry();
   if (!token) throw loginErr();
   const o = Object.assign({}, opt, { headers: Object.assign({ Authorization: 'Bearer ' + token }, opt.headers || {}) });
   if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers['Content-Type'] = 'application/json'; delete o.json; }
-  const r = await fetch(url, o);
+  let r;
+  try { r = await fetch(url, o); } catch (e) { const x = new Error('網路連線中斷，稍後自動重試'); x.net = true; throw x; }
   if (r.status === 401) { dropToken(); throw loginErr(); }
-  if (!r.ok) { let m = ''; try { m = (await r.json()).error.message; } catch (e) {} throw new Error('Google 回應錯誤 ' + r.status + (m ? '：' + m : '')); }
+  if (!r.ok) { let m = ''; try { m = (await r.json()).error.message; } catch (e) {} const x = new Error('Google 回應錯誤 ' + r.status + (m ? '：' + m : '')); x.status = r.status; throw x; }
+  if (opt.blob) return r.blob();
   return r.status === 204 ? {} : r.json();
 }
 
@@ -106,7 +138,7 @@ function initGis() {
       }
       saveToken(r.access_token, Number(r.expires_in) || 3600, r.scope);
       $('err').textContent = ''; $('loginBar').classList.add('hide');
-      if (!ready) start(); else { pumpScan(); pumpSave(); }
+      if (view === 'signin' || !ready) start(); else sync();
     }
   });
   $('btnIn').disabled = false; $('btnLoginBar').disabled = false;
@@ -117,7 +149,7 @@ $('btnIn').onclick = login; $('btnLoginBar').onclick = login;
 /* ================= 畫面切換 ================= */
 const VIEWS = ['setup', 'signin', 'cards', 'review', 'meet', 'search', 'person', 'settings'];
 const TABS = ['cards', 'meet', 'search', 'settings'];
-let view = '', backTo = 'search';
+let view = '', backTo = 'search', curPerson = null;
 function show(v) {
   view = v;
   for (const x of VIEWS) $('v-' + x).classList.toggle('hide', x !== v);
@@ -133,36 +165,74 @@ function show(v) {
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.tab);
 $('btnBackTop').onclick = () => { if (view === 'review') { cur = null; show('cards'); } else show(backTo); };
 
-/* ================= 啟動與資料載入 ================= */
+/* ================= 資料：本機快取 + 雲端同步 ================= */
 const store = {};
 let me = {}, groups = [], contacts = [];
-let D = { people: [], cards: [], meets: [], parts: [], atts: [] };
+let D = { people: [], cards: [], meets: [], parts: [], atts: [], rels: [] };
+let ready = false, storeOk = false, syncing = false, lastSync = 0;
+
+let cacheT;
+function saveCacheSoon() { clearTimeout(cacheT); cacheT = setTimeout(() => DB.put('cache', { k: 'data', D, contacts, groups, me, at: lastSync, owner: store.owner }).catch(() => {}), 800); }
+async function loadCache() {
+  const c = await DB.get('cache', 'data').catch(() => null);
+  if (!c) return false;
+  D = Object.assign({ people: [], cards: [], meets: [], parts: [], atts: [], rels: [] }, c.D);
+  contacts = c.contacts || []; groups = c.groups || []; me = c.me || {}; lastSync = c.at || 0;
+  showMe(); buildIndex(); ready = true; renderAll();
+  return true;
+}
+function renderAll() {
+  renderRecentCards(); renderRecentMeets(); fillTagSelect(); refreshQueue();
+  if (view === 'search') runSearch();
+  if (view === 'person' && curPerson && !pEditing) openPerson(curPerson, backTo, true);
+  if (view === 'settings') refreshLocal();
+}
 
 let starting = null;
 function start() { return starting || (starting = doStart().finally(() => { starting = null; })); }
 async function doStart() {
-  ready = false;
-  show('cards');
+  if (view === 'signin' || !view) show('cards');
+  if (!ready) await loadCache();
   refreshQueue();
   if (!token) { dropToken(); return; }
-  try {
-    status('載入資料中…');
-    await Promise.all([loadMe(), loadGroups(), loadContacts()]);
-    await ensureStore();
-    await loadSheets();
-    buildIndex();
-    ready = true;
-    status('', 1);
-    renderRecentCards(); renderRecentMeets(); fillTagSelect();
-    pumpScan(); pumpSave();
-  } catch (e) { status(e.message, 5000); }
+  await sync();
 }
-async function loadMe() {
-  me = await gfetch(PEOPLE + 'people/me?personFields=names,emailAddresses,photos');
+async function sync(force) {
+  if (syncing || !token) return;
+  syncing = true; setSyncState();
+  const first = !ready;
+  try {
+    if (first) status('第一次載入雲端資料…');
+    await Promise.all([loadMe(), loadGroups(), loadContacts()]);
+    if (!storeOk) { await ensureStore(); storeOk = true; }
+    const its = (await DB.all('items')).filter(i => i.status === 'queued' || i.status === 'saving' || i.status === 'error');
+    // 還沒上傳完的修改，重新套用到剛下載的資料上，畫面才不會倒退
+    for (const i of its) if (i.kind === 'person' && i.contactId) { const c = contacts.find(x => x.resourceName === i.contactId); if (c) patchContact(c, i.d, i.tags); }
+    if (!its.length || first) await loadSheets();
+    if (first) for (const i of its.sort((a, b) => a.queuedAt - b.queuedAt)) for (const [k, op] of (i.ops || []).entries()) if (!(i.opsDone || []).includes(k)) applyLocal(op);
+    buildIndex(); ready = true; lastSync = Date.now();
+    saveCacheSoon(); renderAll();
+    if (first || force) status(force ? '已與雲端同步' : '', force ? 1500 : 1);
+    pruneImgs();
+  } catch (e) { if (!e.login) status((e.net ? '' : '同步失敗：') + e.message, 4000); }
+  finally { syncing = false; setSyncState(); }
+  pumpScan(); pumpSave();
+}
+// 回到 App、或開著時每 15 分鐘，自動同步
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  checkExpiry();
+  if (token && Date.now() - lastSync > SYNC_ON_RETURN) sync(); else { pumpScan(); pumpSave(); }
+});
+setInterval(() => { checkExpiry(); if (document.visibilityState === 'visible' && token && Date.now() - lastSync > SYNC_EVERY) sync(); }, 60000);
+addEventListener('online', () => { pumpSave(); });
+
+function showMe() {
   $('name').textContent = me.names?.[0]?.displayName || '';
   $('email').textContent = me.emailAddresses?.[0]?.value || '';
   const p = me.photos?.[0]?.url; if (p && p.startsWith('https://')) $('avatar').src = p;
 }
+async function loadMe() { me = await gfetch(PEOPLE + 'people/me?personFields=names,emailAddresses,photos'); showMe(); }
 async function loadGroups() {
   const r = await gfetch(PEOPLE + 'contactGroups?pageSize=1000&groupFields=name,groupType,memberCount');
   groups = (r.contactGroups || []).filter(g => g.groupType === 'USER_CONTACT_GROUP')
@@ -170,11 +240,12 @@ async function loadGroups() {
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
 }
 async function loadContacts() {
-  contacts = []; let pt = '';
+  const out = []; let pt = '';
   do {
-    const r = await gfetch(PEOPLE + 'people/me/connections?pageSize=1000&personFields=names,emailAddresses,phoneNumbers,organizations,memberships' + (pt ? '&pageToken=' + encodeURIComponent(pt) : ''));
-    contacts.push(...(r.connections || [])); pt = r.nextPageToken || '';
+    const r = await gfetch(PEOPLE + 'people/me/connections?pageSize=1000&personFields=names,nicknames,emailAddresses,phoneNumbers,organizations,addresses,memberships' + (pt ? '&pageToken=' + encodeURIComponent(pt) : ''));
+    out.push(...(r.connections || [])); pt = r.nextPageToken || '';
   } while (pt);
+  contacts = out;
 }
 async function driveFind(q) { const r = await gfetch(DRIVE + '?fields=files(id,name)&q=' + encodeURIComponent(q + ' and trashed=false')); return r.files?.[0]; }
 async function folder(name, parent) {
@@ -185,86 +256,181 @@ async function folder(name, parent) {
 async function ensureStore() {
   let c = {}; try { c = JSON.parse(localStorage.getItem('store') || '{}'); } catch (e) {}
   const owner = me.emailAddresses?.[0]?.value;
-  if (c.owner === owner && c.sheet && c.orig && c.meet) Object.assign(store, c);
+  if (c.owner === owner && c.sheet && c.orig && c.meet && c.ppl) Object.assign(store, c);
   else {
+    if (c.owner && c.owner !== owner) { await DB.del('cache', 'data'); D = { people: [], cards: [], meets: [], parts: [], atts: [], rels: [] }; }
     store.root = await folder(ROOT);
     store.img = await folder(IMG_DIR, store.root);
     store.orig = await folder(ORIG_DIR, store.root);
     store.meet = await folder(MEET_DIR, store.root);
-    store.months = {};
+    store.ppl = await folder(PPL_DIR, store.root);
+    store.months = c.owner === owner ? (c.months || {}) : {};
     const f = await driveFind(`name='${SHEET_NAME}' and mimeType='application/vnd.google-apps.spreadsheet'`);
     store.sheet = f ? f.id : await createSheet();
     store.owner = owner;
     saveStore();
   }
   store.months = store.months || {};
-  // 補齊各工作表標題列（舊版資料表也會補上新欄位）
+  // 補齊各工作表與標題列（舊版資料表也會補上新欄位）
   const meta = await gfetch(SHEETS_API + store.sheet + '?fields=sheets.properties.title');
   const have = new Set(meta.sheets.map(s => s.properties.title));
   const add = Object.keys(SHEETS).filter(t => !have.has(t));
   if (add.length) await gfetch(SHEETS_API + store.sheet + ':batchUpdate', { method: 'POST', json: { requests: add.map(t => ({ addSheet: { properties: { title: t, gridProperties: { frozenRowCount: 1 } } } })) } });
   await gfetch(SHEETS_API + store.sheet + '/values:batchUpdate', { method: 'POST', json: { valueInputOption: 'RAW', data: Object.keys(SHEETS).map(t => ({ range: `'${t}'!A1`, values: [SHEETS[t]] })) } });
   $('dataLoc').textContent = '';
-  $('dataLoc').append('Google 雲端硬碟「名片App」資料夾：名片圖、原始照片、會面附件，以及 ',
+  $('dataLoc').append('Google 雲端硬碟「名片App」資料夾：名片圖、原始照片、會面附件、人物檔案，以及 ',
     el('a', { href: 'https://docs.google.com/spreadsheets/d/' + store.sheet, target: '_blank', rel: 'noopener', textContent: '「名片會面資料庫」試算表' }), '。');
 }
 const saveStore = () => { try { localStorage.setItem('store', JSON.stringify(store)); } catch (e) {} };
 async function createSheet() {
-  const names = Object.keys(SHEETS);
   const r = await gfetch(SHEETS_API.slice(0, -1), { method: 'POST', json: {
     properties: { title: SHEET_NAME, locale: 'zh_TW', timeZone: 'Asia/Taipei' },
-    sheets: names.map(t => ({ properties: { title: t, gridProperties: { frozenRowCount: 1 } } })) } });
+    sheets: Object.keys(SHEETS).map(t => ({ properties: { title: t, gridProperties: { frozenRowCount: 1 } } })) } });
   await gfetch(`${DRIVE}/${r.spreadsheetId}?addParents=${store.root}&fields=id`, { method: 'PATCH', json: {} });
   return r.spreadsheetId;
 }
+const colOf = n => String.fromCharCode(64 + n);
+const rangeOf = (t, from = 2, to = '') => `'${t}'!A${from}:${colOf(SHEETS[t].length)}${to}`;
+const padRow = (r, w) => { const x = (r || []).map(v => v == null ? '' : v); while (x.length < w) x.push(''); return x.slice(0, w); };
 async function loadSheets() {
-  const rg = ["'人物'!A2:G", "'名片'!A2:O", "'會面'!A2:H", "'會面參與者'!A2:B", "'附件'!A2:F"];
-  const r = await gfetch(SHEETS_API + store.sheet + '/values:batchGet?' + rg.map(x => 'ranges=' + encodeURIComponent(x)).join('&'));
-  const v = i => r.valueRanges[i].values || [];
-  D = { people: v(0), cards: v(1), meets: v(2), parts: v(3), atts: v(4) };
+  const r = await gfetch(SHEETS_API + store.sheet + '/values:batchGet?' + LOAD.map(t => 'ranges=' + encodeURIComponent(rangeOf(t))).join('&'));
+  LOAD.forEach((t, i) => { D[SKEY[t]] = (r.valueRanges[i].values || []).filter(x => x.some(v => v !== '')); });
 }
 async function appendRows(sheet, rows) {
   await gfetch(SHEETS_API + store.sheet + '/values/' + encodeURIComponent(`'${sheet}'!A1`) + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', { method: 'POST', json: { values: rows } });
 }
+// 修改、刪除：讀最新的整張表 → 套用變更 → 先寫回、再清掉多出來的列（不會先清空）
+async function mutateSheet(sheet, fn) {
+  const w = SHEETS[sheet].length;
+  const r = await gfetch(SHEETS_API + store.sheet + '/values/' + encodeURIComponent(rangeOf(sheet)));
+  const rows = (r.values || []).map(x => padRow(x, w));
+  const out = fn(rows).map(x => padRow(x, w));
+  if (out.length) await gfetch(SHEETS_API + store.sheet + '/values/' + encodeURIComponent(rangeOf(sheet, 2, out.length + 1)) + '?valueInputOption=RAW', { method: 'PUT', json: { values: out } });
+  if (rows.length > out.length) await gfetch(SHEETS_API + store.sheet + '/values/' + encodeURIComponent(rangeOf(sheet, out.length + 2, rows.length + 1)) + ':clear', { method: 'POST', json: {} });
+}
+function applyOp(rows, op) {
+  const c = op.col || 0;
+  if (op.t === 'append') return rows.concat(op.rows);
+  if (op.t === 'upsert') { const i = rows.findIndex(r => r[c] === op.row[c]); if (i < 0) return rows.concat([op.row]); const o = rows.slice(); o[i] = op.row; return o; }
+  if (op.t === 'replaceWhere') return rows.filter(r => r[c] !== op.val).concat(op.rows);
+  if (op.t === 'deleteWhere') return rows.filter(r => r[c] !== op.val);
+  return rows;
+}
+const applyLocal = op => { D[SKEY[op.s]] = applyOp(D[SKEY[op.s]], op); };
+async function applyRemote(op) { if (op.t === 'append') await appendRows(op.s, op.rows); else await mutateSheet(op.s, rows => applyOp(rows, op)); }
+async function runOps(it) {
+  it.opsDone = it.opsDone || [];
+  for (let i = 0; i < it.ops.length; i++) if (!it.opsDone.includes(i)) { await applyRemote(it.ops[i]); it.opsDone.push(i); await DB.put('items', it); }
+}
+// 先改手機上的資料（畫面立刻更新），再排入背景上傳
+async function queue(item, ops) {
+  for (const op of ops || []) applyLocal(op);
+  if (ops) item.ops = (item.ops || []).concat(ops);
+  item.id = item.id || uid('Q'); item.status = 'queued'; item.queuedAt = seq(); item.created = item.created || Date.now();
+  await DB.put('items', item);
+  buildIndex(); saveCacheSoon(); renderAll(); pumpSave();
+}
+const queueOps = ops => queue({ kind: 'ops' }, ops);
 async function upload(blob, name, parent, mime) {
   const fd = new FormData();
   fd.append('metadata', new Blob([JSON.stringify({ name, parents: [parent], mimeType: mime || blob.type || 'application/octet-stream' })], { type: 'application/json' }));
   fd.append('file', blob);
-  return (await gfetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', body: fd })).id;
+  const id = (await gfetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', body: fd })).id;
+  cachePut(id, blob);
+  return id;
 }
 async function monthFolder(ym) {
   if (!store.months[ym]) { store.months[ym] = await folder(ym, store.meet); saveStore(); }
   return store.months[ym];
 }
 
+/* ================= 圖片快取與檢視 ================= */
+async function cachePut(id, blob) {
+  if (!blob || blob.size > 12 * 1048576 || !/^image\/|pdf/.test(blob.type || '')) return;
+  await DB.put('imgs', { id, blob, t: Date.now(), size: blob.size }).catch(() => {});
+}
+async function getFile(id) {
+  const rec = await DB.get('imgs', id).catch(() => null);
+  if (rec) { rec.t = Date.now(); DB.put('imgs', rec).catch(() => {}); return rec.blob; }
+  const b = await gfetch(DRIVE + '/' + encodeURIComponent(id) + '?alt=media', { blob: true });
+  cachePut(id, b);
+  return b;
+}
+async function pruneImgs() {
+  const all = await DB.all('imgs').catch(() => []);
+  let total = all.reduce((a, r) => a + (r.size || 0), 0);
+  for (const r of all.sort((a, b) => a.t - b.t)) { if (total <= IMG_CACHE_MAX) break; await DB.del('imgs', r.id); total -= r.size || 0; }
+}
+let vUrl = '';
+async function viewFile(id, name) {
+  const v = $('viewer'); $('vName').textContent = name || ''; $('vDrive').href = driveLink(id);
+  $('vImg').classList.add('hide'); $('vMsg').textContent = '載入中…'; v.classList.remove('hide');
+  try {
+    const b = await getFile(id);
+    if (vUrl) URL.revokeObjectURL(vUrl); vUrl = URL.createObjectURL(b);
+    if (/^image\//.test(b.type)) { $('vImg').src = vUrl; $('vImg').classList.remove('hide'); $('vMsg').textContent = ''; }
+    else { $('vMsg').textContent = ''; $('vMsg').append(el('a', { href: vUrl, target: '_blank', rel: 'noopener', textContent: '開啟檔案' })); }
+  } catch (e) { $('vMsg').textContent = e.login ? '請先重新登入，或按右上「雲端硬碟」開啟。' : '無法載入：' + e.message; }
+}
+$('vClose').onclick = () => { $('viewer').classList.add('hide'); $('vImg').removeAttribute('src'); };
+async function thumb(id, img) {
+  try { const b = await getFile(id); img.src = URL.createObjectURL(b); } catch (e) { img.alt = '（離線無法顯示）'; }
+}
+const fileLink = (id, text, kind) => {
+  if (kind === '照片' || kind === 'img') { const b = el('button', { type: 'button', className: 'link', textContent: text }); b.onclick = () => viewFile(id, text); return b; }
+  return el('a', { href: driveLink(id), target: '_blank', rel: 'noopener', textContent: text });
+};
+
 /* ================= 人物索引 ================= */
 let ents = new Map(), pidKey = new Map();
 function buildIndex() {
   ents = new Map(); pidKey = new Map();
-  const ent = (key, name) => { if (!ents.has(key)) ents.set(key, { key, name: name || '', contact: null, pids: [], cards: [], meets: [], tags: new Set(), en: '' }); return ents.get(key); };
+  const ent = (key, name) => { if (!ents.has(key)) ents.set(key, { key, name: name || '', contact: null, pids: [], rows: [], cards: [], meets: [], files: [], rels: [], tags: new Set(), en: '' }); return ents.get(key); };
   for (const c of contacts) {
     const e = ent(c.resourceName, c.names?.[0]?.displayName); e.contact = c;
+    e.en = c.nicknames?.[0]?.value || '';
     for (const m of c.memberships || []) { const g = m.contactGroupMembership?.contactGroupResourceName; if (g) e.tags.add(g); }
   }
   for (const p of D.people) {
     const k = p[3] || ('P:' + p[0]); const e = ent(k, p[1] || p[2]);
-    if (!e.name) e.name = p[1] || p[2]; if (p[2]) e.en = p[2];
-    e.pids.push(p[0]); pidKey.set(p[0], k);
+    if (p[1]) e.name = p[1]; if (p[2]) e.en = p[2];
+    e.pids.push(p[0]); e.rows.push(p); pidKey.set(p[0], k);
   }
   for (const c of D.cards) { const e = ents.get(pidKey.get(c[1])); if (e) e.cards.push(c); }
   const mById = new Map(D.meets.map(m => [m[0], m]));
   for (const [mid, pid] of D.parts) { const e = ents.get(pidKey.get(pid)); const m = mById.get(mid); if (e && m && !e.meets.includes(m)) e.meets.push(m); }
+  for (const a of D.atts) if (a[6]) { const e = ents.get(pidKey.get(a[6])); if (e) e.files.push(a); }
+  for (const r of D.rels) {
+    const a = ents.get(pidKey.get(r[1])), b = ents.get(pidKey.get(r[2]));
+    if (a && b) { a.rels.push({ id: r[0], other: b.key, type: r[3], note: r[4] }); b.rels.push({ id: r[0], other: a.key, type: REL_INV[r[3]] || r[3], note: r[4] }); }
+  }
   for (const e of ents.values()) {
     e.last = e.meets.reduce((a, m) => (m[1] > a ? m[1] : a), '');
     const lc = e.cards[e.cards.length - 1], o = e.contact?.organizations?.[0];
-    e.org = lc ? [lc[3], lc[5]].filter(Boolean).join('・') : o ? [o.name, o.title].filter(Boolean).join('・') : '';
-    e.text = norm([e.name, e.en, e.org,
+    e.org = o ? [o.name, o.title].filter(Boolean).join('・') : lc ? [lc[3], lc[5]].filter(Boolean).join('・') : '';
+    e.note = e.rows.map(r => r[5]).filter(Boolean).join('\n');
+    e.text = norm([e.name, e.en, e.org, e.note,
       ...(e.contact?.names || []).map(n => n.displayName), ...(e.contact?.organizations || []).flatMap(o => [o.name, o.department, o.title]),
       ...(e.contact?.emailAddresses || []).map(x => x.value), ...e.cards.flatMap(c => [c[3], c[4], c[5], c[7], c[8]])].join(' '));
     e.phones = [...(e.contact?.phoneNumbers || []).map(p => digits(p.value)), ...e.cards.flatMap(c => String(c[6] || '').split('\n').map(digits))].filter(Boolean);
   }
 }
 const partNames = mid => D.parts.filter(p => p[0] === mid).map(p => ents.get(pidKey.get(p[1]))?.name || '').filter(Boolean);
+const tagNamesOf = ids => [...ids].map(id => groups.find(g => g.id === id)?.name).filter(Boolean).join('、');
+// 每個人在試算表「人物」裡要有一列，關係、檔案、會面才能對上；沒有就先在手機上建立
+function ensurePid(key, fallback) {
+  const e = ents.get(key);
+  if (e && e.pids.length) return e.pids[0];
+  const name = e?.name || fallback?.name || '', rn = e?.contact?.resourceName || fallback?.contact || '';
+  const row = [uid('P'), name, e?.en || '', rn, e ? tagNamesOf(e.tags) : '', '', nowStr(), nowStr()];
+  const op = { s: '人物', t: 'append', rows: [row] };
+  applyLocal(op); buildIndex();
+  pendingPeopleOps.push(op);
+  return row[0];
+}
+// 新建的人物列併入下一個上傳項目的最前面，確保比引用它的資料先寫入
+let pendingPeopleOps = [];
+const takePeopleOps = () => { const o = pendingPeopleOps; pendingPeopleOps = []; return o; };
 
 /* ================= AI ================= */
 async function ai(action, extra) {
@@ -294,9 +460,9 @@ function fitSize(w, h, maxEdge = 2576, maxTok = 4784) {
 }
 const toBlob = (c, q = 0.9) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
 const toB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
-async function loadPhoto(blob) {
+async function loadPhoto(blob, maxEdge, maxTok) {
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-  const [w, h] = fitSize(bmp.width, bmp.height);
+  const [w, h] = fitSize(bmp.width, bmp.height, maxEdge, maxTok);
   const c = el('canvas', { width: w, height: h }); c.getContext('2d').drawImage(bmp, 0, 0, w, h);
   return { bmp, w, h, scale: bmp.width / w, b64: await toB64(await toBlob(c, 0.88)) };
 }
@@ -351,8 +517,8 @@ async function scanOne(p) {
       const front = await rotate(await crop(photo, c.box), +c.rotation || 0);
       await DB.put('items', { id: uid('I'), kind: 'card', created: p.created + (i++), photoId: p.id, status: 'review', data: c, raw: [c], model: r.model, front, back: null, tags: [], match: null });
     }
-    p.status = cards.length ? 'done' : 'empty'; p.cards = cards.length; delete p.error;
-    if (!cards.length) { p.status = 'error'; p.error = '照片中找不到名片'; }
+    p.cards = cards.length; delete p.error;
+    p.status = cards.length ? 'done' : 'error'; if (!cards.length) p.error = '照片中找不到名片';
     await DB.put('photos', p);
     if (view === 'review' && !cur) openNext();
   } catch (e) {
@@ -388,8 +554,39 @@ async function refreshQueue() {
   $('reviewRow').classList.toggle('hide', !rev && !scan);
   $('btnReview').textContent = rev ? `開始確認（${rev} 張）` : '辨識中…';
   $('btnReview').disabled = !rev;
+  setSyncState(up, ierr.length);
 }
 $('btnReview').onclick = () => { show('review'); openNext(); };
+
+/* ================= 共用：電話／Email 多列、標籤按鈕 ================= */
+function multiRow(box, kind, v) {
+  const row = el('div', { className: 'multi' + (kind === 'email' ? ' one' : '') });
+  if (kind === 'phone') {
+    const s = el('select'); for (const [k, t] of Object.entries(PHONE_LABEL)) s.append(el('option', { value: k, textContent: t, selected: k === (v.label || 'mobile') }));
+    row.append(s, el('input', { type: 'tel', value: v.number || '' }));
+  } else row.append(el('input', { type: 'email', value: v || '' }));
+  const x = el('button', { type: 'button', textContent: '✕', ariaLabel: '刪除' }); x.onclick = () => row.remove(); row.append(x);
+  box.append(row);
+}
+const readPhones = box => [...box.children].map(r => ({ label: r.children[0].value, number: r.children[1].value.trim() })).filter(p => p.number);
+const readEmails = box => [...box.children].map(r => r.children[0].value.trim()).filter(Boolean);
+function tagButtons(box, sel, onChange) {
+  box.textContent = '';
+  if (!groups.length) { box.append(el('span', { className: 'mute', textContent: '登入後顯示聯絡人標籤' })); return; }
+  for (const g of groups) {
+    const b = el('button', { type: 'button', className: 'tag', textContent: g.name });
+    b.setAttribute('aria-pressed', sel.includes(g.id));
+    b.onclick = () => { const i = sel.indexOf(g.id); if (i >= 0) sel.splice(i, 1); else sel.push(g.id); b.setAttribute('aria-pressed', i < 0); onChange && onChange(); };
+    box.append(b);
+  }
+}
+async function createTag(name) {
+  const ex = groups.find(g => g.name === name); if (ex) return ex.id;
+  const id = (await gfetch(PEOPLE + 'contactGroups', { method: 'POST', json: { contactGroup: { name } } })).resourceName;
+  groups.push({ id, name, n: 0 }); groups.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')); fillTagSelect(); saveCacheSoon();
+  status('已在 Google 聯絡人建立標籤「' + name + '」', 2000);
+  return id;
+}
 
 /* ================= 名片：確認 ================= */
 let cur = null;
@@ -421,15 +618,6 @@ function renderShots() {
     w.append(r); box.append(w);
   }
 }
-function multiRow(box, kind, v) {
-  const row = el('div', { className: 'multi' + (kind === 'email' ? ' one' : '') });
-  if (kind === 'phone') {
-    const s = el('select'); for (const [k, t] of Object.entries(PHONE_LABEL)) s.append(el('option', { value: k, textContent: t, selected: k === (v.label || 'mobile') }));
-    row.append(s, el('input', { type: 'tel', value: v.number || '' }));
-  } else row.append(el('input', { type: 'email', value: v || '' }));
-  const x = el('button', { type: 'button', textContent: '✕', ariaLabel: '刪除' }); x.onclick = () => row.remove(); row.append(x);
-  box.append(row);
-}
 function fillForm() {
   const d = cur.data;
   $('fName').value = d.name || ''; $('fNameEn').value = d.name_en || ''; $('fCompany').value = d.company || '';
@@ -437,7 +625,7 @@ function fillForm() {
   $('fWeb').value = d.website || ''; $('fNote').value = d.other || '';
   $('fPhones').textContent = ''; (d.phones || []).forEach(p => multiRow($('fPhones'), 'phone', p));
   $('fEmails').textContent = ''; (d.emails || []).forEach(x => multiRow($('fEmails'), 'email', x));
-  renderTags(); renderDups();
+  tagButtons($('fTags'), cur.tags, () => DB.put('items', cur)); renderDups();
 }
 function collect() {
   if (!cur) return;
@@ -445,36 +633,18 @@ function collect() {
   d.name = $('fName').value.trim(); d.name_en = $('fNameEn').value.trim(); d.company = $('fCompany').value.trim();
   d.department = $('fDept').value.trim(); d.title = $('fTitle').value.trim(); d.address = $('fAddr').value.trim();
   d.website = $('fWeb').value.trim(); d.other = $('fNote').value.trim();
-  d.phones = [...$('fPhones').children].map(r => ({ label: r.children[0].value, number: r.children[1].value.trim() })).filter(p => p.number);
-  d.emails = [...$('fEmails').children].map(r => r.children[0].value.trim()).filter(Boolean);
+  d.phones = readPhones($('fPhones')); d.emails = readEmails($('fEmails'));
   return d;
 }
-// 編輯中的內容隨時存回手機
 let draftT;
 $('reviewBody').addEventListener('input', () => { clearTimeout(draftT); draftT = setTimeout(() => { if (cur) { collect(); DB.put('items', cur); } }, 600); });
 $('addPhone').onclick = () => multiRow($('fPhones'), 'phone', {});
 $('addEmail').onclick = () => multiRow($('fEmails'), 'email', '');
 $('fName').addEventListener('change', () => { collect(); renderDups(); });
-
-function renderTags() {
-  const box = $('fTags'); box.textContent = '';
-  if (!groups.length) { box.append(el('span', { className: 'mute', textContent: '登入後顯示聯絡人標籤' })); return; }
-  for (const g of groups) {
-    const b = el('button', { type: 'button', className: 'tag', textContent: g.name });
-    b.setAttribute('aria-pressed', cur.tags.includes(g.id));
-    b.onclick = () => { const i = cur.tags.indexOf(g.id); if (i >= 0) cur.tags.splice(i, 1); else cur.tags.push(g.id); b.setAttribute('aria-pressed', i < 0); DB.put('items', cur); };
-    box.append(b);
-  }
-}
 $('btnNewTag').onclick = async () => {
   const name = $('newTag').value.trim(); if (!name || !cur) return;
-  const ex = groups.find(g => g.name === name);
-  try {
-    const id = ex ? ex.id : (await gfetch(PEOPLE + 'contactGroups', { method: 'POST', json: { contactGroup: { name } } })).resourceName;
-    if (!ex) { groups.push({ id, name, n: 0 }); groups.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')); fillTagSelect(); status('已在 Google 聯絡人建立標籤「' + name + '」', 2000); }
-    if (!cur.tags.includes(id)) cur.tags.push(id);
-    renderTags(); $('newTag').value = ''; DB.put('items', cur);
-  } catch (e) { status(e.message, 4000); }
+  try { const id = await createTag(name); if (!cur.tags.includes(id)) cur.tags.push(id); tagButtons($('fTags'), cur.tags, () => DB.put('items', cur)); $('newTag').value = ''; DB.put('items', cur); }
+  catch (e) { status(e.message, 4000); }
 };
 
 function findDups(d) {
@@ -534,22 +704,15 @@ $('btnSave').onclick = async () => {
   if (!cur) return;
   const d = collect();
   if (!d.name && !d.name_en && !d.company) { status('至少要有姓名或單位', 2500); return; }
-  cur.status = 'queued'; cur.queuedAt = Date.now();
+  cur.status = 'queued'; cur.queuedAt = seq();
   await DB.put('items', cur);
   status('已排入上傳：' + (d.name || d.name_en || d.company), 1500);
   cur = null; pumpSave(); openNext();
 };
 $('btnDiscard').onclick = async () => {
-  if (!cur || !confirmInline('btnDiscard', '確定刪除？')) return;
+  if (!cur || !confirmInline($('btnDiscard'), '確定刪除？')) return;
   await DB.del('items', cur.id); await cleanupPhoto(cur.photoId); cur = null; openNext();
 };
-function confirmInline(id, msg) {
-  const b = $(id);
-  if (b.dataset.armed) { delete b.dataset.armed; b.textContent = b.dataset.label; return true; }
-  b.dataset.label = b.textContent; b.dataset.armed = '1'; b.textContent = msg;
-  setTimeout(() => { if (b.dataset.armed) { delete b.dataset.armed; b.textContent = b.dataset.label; } }, 3000);
-  return false;
-}
 async function cleanupPhoto(pid) {
   if (!pid) return;
   const left = (await DB.all('items')).some(i => i.photoId === pid);
@@ -559,7 +722,7 @@ async function cleanupPhoto(pid) {
 /* ================= 背景上傳 ================= */
 let saving = false;
 async function pumpSave() {
-  if (saving || !token || !ready) return;
+  if (saving || !token || !storeOk) return;
   saving = true;
   try {
     for (;;) {
@@ -567,13 +730,17 @@ async function pumpSave() {
       if (!it) break;
       it.status = 'saving'; await DB.put('items', it); refreshQueue();
       try {
-        if (it.kind === 'card') await saveCard(it); else await saveMeeting(it);
+        if (it.kind === 'card') await saveCard(it);
+        else if (it.kind === 'meeting') await saveMeeting(it);
+        else if (it.kind === 'person') await savePersonRemote(it);
+        else if (it.kind === 'pfiles') await savePersonFiles(it);
+        else if (it.ops) await runOps(it);
         await DB.del('items', it.id);
         if (it.kind === 'card') await cleanupPhoto(it.photoId);
-        buildIndex(); renderRecentCards(); renderRecentMeets();
+        buildIndex(); saveCacheSoon(); renderAll();
       } catch (e) {
-        it.status = e.login ? 'queued' : 'error'; it.error = e.message; await DB.put('items', it);
-        if (e.login) break;
+        it.status = (e.login || e.net) ? 'queued' : 'error'; it.error = e.message; await DB.put('items', it);
+        if (e.login || e.net) break;
       }
     }
   } finally { saving = false; refreshQueue(); }
@@ -598,10 +765,9 @@ async function saveCard(it) {
     const c = contacts.find(x => x.resourceName === it.contactId);
     if (c) (c.memberships = c.memberships || []).push({ contactGroupMembership: { contactGroupResourceName: g } });
   }
-  const tagNames = (it.tags || []).map(id => groups.find(g => g.id === id)?.name).filter(Boolean).join('、');
   const pid = await step(it, 'personId', async () => {
     const ex = D.people.find(p => p[3] === it.contactId); if (ex) return ex[0];
-    const row = [uid('P'), d.name, d.name_en, it.contactId, tagNames, '', nowStr()];
+    const row = [uid('P'), d.name, d.name_en, it.contactId, tagNamesOf(it.tags || []), '', nowStr(), nowStr()];
     await appendRows('人物', [row]); D.people.push(row); return row[0];
   });
   await step(it, 'rowDone', async () => {
@@ -627,10 +793,10 @@ async function createContact(d) {
   const b = personBody(d);
   b.biographies = [{ value: `由名片 App 建立 ${today()}` + (d.other ? '\n' + d.other : ''), contentType: 'TEXT_PLAIN' }];
   const r = await gfetch(PEOPLE + 'people:createContact?personFields=names', { method: 'POST', json: b });
-  contacts.push(Object.assign(r, { phoneNumbers: b.phoneNumbers, emailAddresses: b.emailAddresses, organizations: b.organizations, memberships: [] }));
+  contacts.push(Object.assign(r, { nicknames: b.nicknames, phoneNumbers: b.phoneNumbers, emailAddresses: b.emailAddresses, organizations: b.organizations, addresses: b.addresses, memberships: [] }));
   return r.resourceName;
 }
-// 只補上新的電話、Email、地址、網址；單位職稱換成最新名片；姓名與備註不動
+// 從名片合併：只補上新的電話、Email、地址、網址；單位職稱換成最新名片；姓名與備註不動
 async function updateContact(rn, d) {
   const fields = 'phoneNumbers,emailAddresses,organizations,addresses,urls';
   const p = await gfetch(PEOPLE + rn + '?personFields=' + fields);
@@ -647,14 +813,14 @@ async function updateContact(rn, d) {
   };
   await gfetch(PEOPLE + rn + ':updateContact?updatePersonFields=' + fields, { method: 'PATCH', json: body });
   const c = contacts.find(x => x.resourceName === rn);
-  if (c) Object.assign(c, { phoneNumbers: body.phoneNumbers, emailAddresses: body.emailAddresses, organizations: body.organizations });
+  if (c) Object.assign(c, { phoneNumbers: body.phoneNumbers, emailAddresses: body.emailAddresses, organizations: body.organizations, addresses: body.addresses });
   return rn;
 }
 
 function renderRecentCards() {
   const box = $('recentCards'); box.textContent = '';
   const rows = D.cards.slice(-20).reverse();
-  if (!rows.length) { box.append(el('p', { className: 'mute', textContent: '還沒有名片。' })); return; }
+  if (!rows.length) { box.append(el('p', { className: 'mute', textContent: ready ? '還沒有名片。' : '登入後顯示' })); return; }
   for (const v of rows) {
     const it = el('div', { className: 'item' }, el('div', {}, el('b', { textContent: v[2] || '（無姓名）' }), el('span', { className: 'mute', textContent: [v[3], v[5]].filter(Boolean).join('・') })), el('span', { className: 'when', textContent: v[12] || '' }));
     it.onclick = () => openPerson(pidKey.get(v[1]), 'cards');
@@ -662,15 +828,229 @@ function renderRecentCards() {
   }
 }
 
+/* ================= 人物：編輯 ================= */
+let pEditing = false, pTags = [];
+const LABEL_OF = { mobile: 'mobile', work: 'work', home: 'home', workFax: 'fax', homeFax: 'fax', otherFax: 'fax', main: 'work' };
+const LABEL_TXT = Object.fromEntries(Object.entries(PHONE_LABEL).map(([k, v]) => [v, k]));
+function openEdit(e) {
+  pEditing = true;
+  const c = e.contact, o = c?.organizations?.[0] || {}, lc = e.cards[e.cards.length - 1] || [];
+  $('eName').value = e.name || ''; $('eNameEn').value = e.en || '';
+  $('eCompany').value = o.name || lc[3] || ''; $('eDept').value = o.department || lc[4] || ''; $('eTitle').value = o.title || lc[5] || '';
+  $('eAddr').value = c?.addresses?.[0]?.formattedValue || lc[8] || '';
+  $('eNote').value = e.note || '';
+  $('ePhones').textContent = ''; $('eEmails').textContent = '';
+  const phones = c ? (c.phoneNumbers || []).map(p => ({ label: LABEL_OF[p.type] || 'other', number: p.value }))
+    : String(lc[6] || '').split('\n').filter(Boolean).map(l => { const [a, ...b] = l.split(' '); return { label: LABEL_TXT[a] || 'other', number: b.join(' ') || a }; });
+  phones.forEach(p => multiRow($('ePhones'), 'phone', p));
+  const mails = c ? (c.emailAddresses || []).map(x => x.value) : String(lc[7] || '').split('\n').filter(Boolean);
+  mails.forEach(x => multiRow($('eEmails'), 'email', x));
+  pTags = [...e.tags];
+  $('eTagsWrap').classList.toggle('hide', !c);
+  tagButtons($('eTags'), pTags);
+  $('eNoContact').classList.toggle('hide', !!c);
+  $('pEdit').classList.remove('hide'); $('pHead').classList.add('hide');
+  $('pEdit').scrollIntoView({ block: 'start' });
+}
+$('addEPhone').onclick = () => multiRow($('ePhones'), 'phone', {});
+$('addEEmail').onclick = () => multiRow($('eEmails'), 'email', '');
+$('btnPCancel').onclick = () => { pEditing = false; $('pEdit').classList.add('hide'); $('pHead').classList.remove('hide'); };
+$('btnPSave').onclick = async () => {
+  const e = ents.get(curPerson); if (!e) return;
+  const d = { name: $('eName').value.trim(), name_en: $('eNameEn').value.trim(), company: $('eCompany').value.trim(), department: $('eDept').value.trim(),
+    title: $('eTitle').value.trim(), address: $('eAddr').value.trim(), note: $('eNote').value.trim(), phones: readPhones($('ePhones')), emails: readEmails($('eEmails')) };
+  if (!d.name && !d.name_en) { status('姓名不能空白', 2000); return; }
+  const pid = ensurePid(curPerson);
+  const old = D.people.find(r => r[0] === pid) || [];
+  const rn = e.contact?.resourceName || old[3] || '';
+  const before = new Set(e.tags);
+  const add = rn ? pTags.filter(g => !before.has(g)) : [], rem = rn ? [...before].filter(g => !pTags.includes(g)) : [];
+  const row = [pid, d.name, d.name_en, rn, rn ? tagNamesOf(pTags) : (old[4] || ''), d.note, old[6] || nowStr(), nowStr()];
+  // 手機上的聯絡人資料先更新，畫面立刻反映
+  if (e.contact) patchContact(e.contact, d, pTags);
+  pEditing = false; $('pEdit').classList.add('hide'); $('pHead').classList.remove('hide');
+  await queue({ kind: 'person', contactId: rn, d, add, rem, tags: [...pTags] }, [...takePeopleOps(), { s: '人物', t: 'upsert', row }]);
+  status('已更新，背景同步到雲端', 1500);
+};
+function patchContact(c, d, tags) {
+  const b = personBody(d);
+  c.names = [{ displayName: d.name || d.name_en }]; c.nicknames = b.nicknames || [];
+  c.organizations = [...b.organizations, ...(c.organizations || []).slice(1)];
+  c.phoneNumbers = b.phoneNumbers; c.emailAddresses = b.emailAddresses;
+  if (d.address) c.addresses = [{ formattedValue: d.address, type: 'work' }, ...(c.addresses || []).slice(1)];
+  if (tags) c.memberships = tags.map(g => ({ contactGroupMembership: { contactGroupResourceName: g } }));
+}
+async function savePersonRemote(it) {
+  const rn = it.contactId, d = it.d;
+  if (rn) await step(it, 'contactDone', async () => {
+    const fields = 'names,nicknames,organizations,phoneNumbers,emailAddresses,addresses';
+    const p = await gfetch(PEOPLE + rn + '?personFields=' + fields);
+    const b = personBody(d);
+    // 保留原本電話、Email 的類型與其他屬性，只依使用者編輯的清單增刪
+    const keepPh = new Map((p.phoneNumbers || []).map(x => [digits(x.value), x]));
+    const keepEm = new Map((p.emailAddresses || []).map(x => [String(x.value).toLowerCase(), x]));
+    const body = { etag: p.etag, names: b.names, nicknames: b.nicknames || [],
+      organizations: [...b.organizations, ...(p.organizations || []).slice(1)],
+      phoneNumbers: b.phoneNumbers.map(x => { const o = keepPh.get(digits(x.value)); return o && (LABEL_OF[o.type] || 'other') === (d.phones.find(q => q.number === x.value)?.label) ? Object.assign({}, o, { value: x.value }) : x; }),
+      emailAddresses: b.emailAddresses.map(x => keepEm.get(x.value.toLowerCase()) || x),
+      addresses: d.address ? [{ formattedValue: d.address, type: p.addresses?.[0]?.type || 'work' }, ...(p.addresses || []).slice(1)] : (p.addresses || []).slice(1) };
+    await gfetch(PEOPLE + rn + ':updateContact?updatePersonFields=' + fields, { method: 'PATCH', json: body });
+    return true;
+  });
+  it.tagsDone = it.tagsDone || [];
+  for (const g of it.add || []) if (!it.tagsDone.includes('+' + g)) { await gfetch(PEOPLE + g + '/members:modify', { method: 'POST', json: { resourceNamesToAdd: [rn] } }); it.tagsDone.push('+' + g); await DB.put('items', it); }
+  for (const g of it.rem || []) if (!it.tagsDone.includes('-' + g)) { await gfetch(PEOPLE + g + '/members:modify', { method: 'POST', json: { resourceNamesToRemove: [rn] } }); it.tagsDone.push('-' + g); await DB.put('items', it); }
+  await runOps(it);
+}
+
+/* ================= 人物：檔案 ================= */
+async function addPersonFiles(list) {
+  const e = ents.get(curPerson); if (!e || !list.length) return;
+  const pid = ensurePid(curPerson);
+  await queue({ kind: 'pfiles', pid, who: e.name, files: list.map(f => ({ name: f.name || ('照片_' + nowHM().replace(':', '') + '.jpg'), blob: f })) }, takePeopleOps());
+  status(`已排入上傳 ${list.length} 個檔案`, 1500);
+}
+$('pCam').onchange = e => { addPersonFiles([...e.target.files]); e.target.value = ''; };
+$('pPick').onchange = e => { addPersonFiles([...e.target.files]); e.target.value = ''; };
+async function savePersonFiles(it) {
+  await runOps(it);
+  it.fileIds = it.fileIds || [];
+  for (let i = 0; i < it.files.length; i++) if (!it.fileIds[i]) {
+    const f = it.files[i];
+    it.fileIds[i] = await upload(f.blob, `${today()}_${it.who}_${f.name}`, store.ppl, f.blob.type);
+    await DB.put('items', it);
+  }
+  await step(it, 'rowA', async () => {
+    const rows = it.files.map((f, i) => [uid('A'), '', attType(f.blob.type), it.fileIds[i], '', f.name, it.pid, nowStr()]);
+    await appendRows('附件', rows); D.atts.push(...rows); return true;
+  });
+}
+async function pendingFilesFor(pid) {
+  return (await DB.all('items')).filter(i => i.kind === 'pfiles' && i.pid === pid && i.status !== 'error').flatMap(i => i.files.map(f => f.name));
+}
+
+/* ================= 人物：相關人物 ================= */
+$('rType').append(...REL_TYPES.map(t => el('option', { value: t, textContent: t })));
+function suggest(input, box, exclude, onPick) {
+  const q = norm(input.value); box.textContent = '';
+  if (!q) { box.classList.add('hide'); return; }
+  const res = [...ents.values()].filter(e => e.name && !exclude.includes(e.key) && e.text.includes(q)).sort((a, b) => (b.last || '').localeCompare(a.last || '') || b.cards.length - a.cards.length).slice(0, 12);
+  for (const e of res) { const d = el('div', {}, el('b', { textContent: e.name }), ' ', el('span', { className: 'mute', textContent: e.org })); d.onclick = () => { input.value = ''; box.classList.add('hide'); onPick(e); }; box.append(d); }
+  if (!res.length) box.append(el('div', { className: 'mute', textContent: '找不到。新認識的人請先拍名片存檔。' }));
+  box.classList.remove('hide');
+}
+$('rWho').addEventListener('input', () => suggest($('rWho'), $('rSugg'), [curPerson], async o => {
+  const a = ensurePid(curPerson), b = ensurePid(o.key);
+  if (a === b) return;
+  const row = [uid('R'), a, b, $('rType').value, $('rNote').value.trim(), nowStr()];
+  $('rNote').value = '';
+  await queue({ kind: 'ops' }, [...takePeopleOps(), { s: '關係', t: 'append', rows: [row] }]);
+  status('已加入相關人物', 1500);
+}));
+function renderRels(e) {
+  const box = $('pRels'); box.textContent = '';
+  for (const r of e.rels) {
+    const o = ents.get(r.other); if (!o) continue;
+    const x = el('button', { type: 'button', className: 'link', textContent: '移除' });
+    x.onclick = () => { if (confirmInline(x, '確定？')) queueOps([{ s: '關係', t: 'deleteWhere', val: r.id }]); };
+    const n = el('div', {}, el('b', { textContent: o.name }), el('span', { className: 'mute', textContent: [r.type, o.org, r.note].filter(Boolean).join('・') }));
+    n.onclick = () => openPerson(o.key, backTo);
+    box.append(el('div', { className: 'item' }, n, x));
+  }
+  // 一起出席過會面的人，作為可能的相關人物
+  const co = new Map(), linked = new Set(e.rels.map(r => r.other));
+  for (const m of e.meets) for (const p of D.parts) if (p[0] === m[0]) { const k = pidKey.get(p[1]); if (k && k !== e.key && !linked.has(k)) co.set(k, (co.get(k) || 0) + 1); }
+  if (!e.rels.length && !co.size) box.append(el('p', { className: 'mute', textContent: '還沒有相關人物。' }));
+  if (co.size) {
+    const w = el('div', { className: 'f', textContent: '一起開過會（點選加為「認識」）' }); box.append(w);
+    const t = el('div', { className: 'tags', style: 'margin-top:6px' });
+    for (const [k, n] of [...co].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
+      const o = ents.get(k); if (!o) continue;
+      const b = el('button', { type: 'button', className: 'tag', textContent: o.name }, el('i', { textContent: n + ' 次' }));
+      b.onclick = async () => { const a = ensurePid(e.key), bb = ensurePid(k); await queue({ kind: 'ops' }, [...takePeopleOps(), { s: '關係', t: 'append', rows: [[uid('R'), a, bb, '認識', '一起開會', nowStr()]] }]); };
+      t.append(b);
+    }
+    box.append(t);
+  }
+}
+
+/* ================= 人物頁 ================= */
+async function openPerson(key, from, keepScroll) {
+  const e = ents.get(key); if (!e) return;
+  if (!keepScroll) { backTo = from || 'search'; pEditing = false; $('pEdit').classList.add('hide'); $('pHead').classList.remove('hide'); }
+  curPerson = key;
+  const h = $('pHead'); h.textContent = '';
+  const lc = e.cards[e.cards.length - 1];
+  const top = el('div', { className: 'phead' });
+  const info = el('div', { className: 'grow' }, el('h2', { style: 'font-size:22px;margin:0', textContent: e.name }));
+  if (e.en) info.append(el('div', { className: 'mute', textContent: e.en }));
+  if (e.org) info.append(el('div', { textContent: e.org }));
+  top.append(info);
+  if (lc && lc[10]) { const im = el('img', { className: 'thumb', alt: '名片' }); im.onclick = () => viewFile(lc[10], e.name + ' 名片'); thumb(lc[10], im); top.append(im); }
+  h.append(top);
+  const phones = new Map();
+  for (const p of e.contact?.phoneNumbers || []) phones.set(digits(p.value), p.value);
+  if (!e.contact) for (const c of e.cards) for (const l of String(c[6] || '').split('\n')) if (l.trim()) { const v = l.replace(/^\S+\s/, ''); if (!phones.has(digits(v))) phones.set(digits(v), v); }
+  for (const v of phones.values()) h.append(el('div', {}, el('a', { href: 'tel:' + v.replace(/#.*/, '').replace(/[^\d+]/g, ''), textContent: v })));
+  const mails = new Set(e.contact ? (e.contact.emailAddresses || []).map(x => x.value) : e.cards.flatMap(c => String(c[7] || '').split('\n')));
+  for (const v of [...mails].filter(Boolean)) h.append(el('div', {}, el('a', { href: 'mailto:' + v, textContent: v })));
+  const addr = e.contact?.addresses?.[0]?.formattedValue; if (addr) h.append(el('div', { className: 'mute', textContent: addr }));
+  if (e.note) h.append(el('div', { className: 'pre note', textContent: e.note }));
+  const tg = [...e.tags].map(id => groups.find(g => g.id === id)?.name).filter(Boolean);
+  if (tg.length) { const t = el('div', { className: 'tags', style: 'margin-top:8px' }); for (const n of tg) t.append(el('span', { className: 'tag', textContent: n })); h.append(t); }
+  const r = el('div', { className: 'row' });
+  const nb = el('button', { type: 'button', textContent: '新增會面' });
+  nb.onclick = async () => { await useDraft('meet-draft'); addPart(ents.get(key)); show('meet'); };
+  const eb = el('button', { type: 'button', className: 'ghost', textContent: '編輯' }); eb.onclick = () => openEdit(ents.get(key));
+  r.append(nb, eb);
+  if (e.contact) r.append(el('a', { className: 'btn ghost small', href: 'https://contacts.google.com/person/' + e.contact.resourceName.split('/')[1], target: '_blank', rel: 'noopener', textContent: 'Google 聯絡人' }));
+  h.append(r);
+
+  renderRels(e);
+
+  // 檔案與照片
+  const fb = $('pFileList'); fb.textContent = '';
+  const imgs = el('div', { className: 'thumbs' });
+  for (const a of [...e.files].reverse()) {
+    if (a[2] === '照片') { const im = el('img', { className: 'thumb', alt: a[5] || '照片' }); im.onclick = () => viewFile(a[3], a[5]); thumb(a[3], im); imgs.append(im); }
+    else fb.append(el('div', {}, fileLink(a[3], (a[2] || '檔案') + '：' + (a[5] || a[3]), a[2]), el('span', { className: 'mute', textContent: '　' + String(a[7] || '').slice(0, 10) })));
+  }
+  if (imgs.children.length) fb.prepend(imgs);
+  const pend = e.pids.length ? await pendingFilesFor(e.pids[0]) : [];
+  for (const n of pend) fb.append(el('div', { className: 'mute', textContent: '上傳中：' + n }));
+  if (!e.files.length && !pend.length) fb.append(el('p', { className: 'mute', textContent: '還沒有檔案。可以加上照片、簡報、文件。' }));
+
+  const tl = $('pTimeline'); tl.textContent = '';
+  const evs = [...e.meets.map(m => ({ d: String(m[1]), m })), ...e.cards.map(c => ({ d: String(c[12] || ''), c }))].sort((a, b) => b.d.localeCompare(a.d));
+  if (!evs.length) tl.append(el('p', { className: 'mute', textContent: '還沒有名片或會面紀錄。' }));
+  for (const v of evs) {
+    if (v.m) tl.append(el('div', { className: 'ev' }, meetEl(v.m)));
+    else {
+      const c = v.c, links = el('div', { className: 'row', style: 'margin-top:4px' });
+      for (const [id, t] of [[c[10], '正面'], [c[11], '反面'], [c[14], '原始照片']]) if (id) links.append(fileLink(id, t, 'img'));
+      tl.append(el('div', { className: 'ev cardev' }, el('div', { className: 'd', textContent: (c[12] || '') + '　取得名片' }), el('div', { textContent: [c[3], c[4], c[5]].filter(Boolean).join('・') }), links));
+    }
+  }
+  if (view !== 'person') show('person');
+}
+
 /* ================= 會面 ================= */
 let mDraft = null;
-const DRAFT_ID = 'meet-draft';
-async function loadDraft() {
-  mDraft = await DB.get('items', DRAFT_ID);
-  if (!mDraft) mDraft = { id: DRAFT_ID, kind: 'draft', status: 'draft', m: { date: today(), time: nowHM(), dur: '60', place: '', topic: '', content: '', summary: '', parts: [], cal: true }, files: [] };
-  const m = mDraft.m;
+const NEW_ID = 'meet-draft', EDIT_ID = 'meet-edit';
+const blankDraft = () => ({ id: NEW_ID, kind: 'draft', status: 'draft', m: { date: today(), time: nowHM(), dur: '60', place: '', topic: '', content: '', summary: '', parts: [], cal: true }, files: [] });
+async function useDraft(id) {
+  mDraft = (await DB.get('items', id)) || (id === NEW_ID ? blankDraft() : null);
+  if (!mDraft) mDraft = blankDraft();
+  try { localStorage.setItem('activeDraft', mDraft.id); } catch (e) {}
+  renderDraft();
+}
+function renderDraft() {
+  const m = mDraft.m, edit = mDraft.id === EDIT_ID;
+  $('mHead').textContent = edit ? '編輯會面' : '新增會面';
+  $('btnMeetClear').textContent = edit ? '取消編輯' : '清空';
+  $('btnMeetSave').textContent = edit ? '儲存修改' : '存檔';
   $('mDate').value = m.date; $('mTime').value = m.time; $('mDur').value = m.dur; $('mPlace').value = m.place; $('mTopic').value = m.topic;
-  $('mContent').value = m.content; $('mSummary').value = m.summary; $('mCal').checked = m.cal;
+  $('mContent').value = m.content; $('mSummary').value = m.summary; $('mCal').checked = m.cal; $('sumState').textContent = '';
   renderParts(); renderFiles();
 }
 function collectMeet() {
@@ -692,25 +1072,25 @@ function renderParts() {
   }
 }
 function addPart(e) {
+  if (!e) return;
   if (!mDraft.m.parts.some(p => p.key === e.key)) mDraft.m.parts.push({ key: e.key, name: e.name, contact: e.contact?.resourceName || '', pid: e.pids[0] || '' });
   DB.put('items', mDraft); renderParts();
-  $('mWho').value = ''; $('mSugg').classList.add('hide');
 }
-$('mWho').addEventListener('input', () => {
-  const q = norm($('mWho').value), box = $('mSugg'); box.textContent = '';
-  if (!q) { box.classList.add('hide'); return; }
-  const res = [...ents.values()].filter(e => e.name && e.text.includes(q)).sort((a, b) => (b.last || '').localeCompare(a.last || '') || b.cards.length - a.cards.length).slice(0, 12);
-  for (const e of res) { const d = el('div', {}, el('b', { textContent: e.name }), ' ', el('span', { className: 'mute', textContent: e.org })); d.onclick = () => addPart(e); box.append(d); }
-  if (!res.length) box.append(el('div', { className: 'mute', textContent: '找不到。新認識的人請先拍名片存檔。' }));
-  box.classList.remove('hide');
-});
+$('mWho').addEventListener('input', () => suggest($('mWho'), $('mSugg'), mDraft.m.parts.map(p => p.key), addPart));
 
 function renderFiles() {
   const box = $('mFiles'); box.textContent = '';
+  for (const a of mDraft.oldAtts || []) {
+    const gone = (mDraft.removeAtts || []).includes(a[0]);
+    const x = el('button', { type: 'button', className: 'link', textContent: gone ? '復原' : '移除' });
+    x.onclick = () => { const r = mDraft.removeAtts = mDraft.removeAtts || []; const i = r.indexOf(a[0]); if (i >= 0) r.splice(i, 1); else r.push(a[0]); DB.put('items', mDraft); renderFiles(); };
+    const name = el('div', {}, fileLink(a[3], a[5] || a[2] || '檔案', a[2]), el('span', { className: 'mute', textContent: gone ? '存檔後移除（雲端檔案保留）' : '已上傳' }));
+    box.append(el('div', { className: 'item' + (gone ? ' gone' : '') }, name, x));
+  }
   mDraft.files.forEach((f, i) => {
     const x = el('button', { type: 'button', className: 'link', textContent: '移除' });
     x.onclick = () => { mDraft.files.splice(i, 1); DB.put('items', mDraft); renderFiles(); };
-    box.append(el('div', { className: 'item' }, el('div', {}, el('b', { textContent: f.name }), el('span', { className: 'mute', textContent: Math.ceil(f.blob.size / 1024) + ' KB' })), x));
+    box.append(el('div', { className: 'item' }, el('div', {}, el('b', { textContent: f.name }), el('span', { className: 'mute', textContent: Math.ceil(f.blob.size / 1024) + ' KB・尚未上傳' })), x));
   });
 }
 async function addFiles(list) {
@@ -720,42 +1100,87 @@ async function addFiles(list) {
 $('mCam').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 $('mPick').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 
+// 附件給 AI：照片縮小後送出，PDF 原檔送出（太大的略過）
+async function aiFiles() {
+  const list = [...mDraft.files.map(f => ({ name: f.name, get: async () => f.blob })),
+    ...(mDraft.oldAtts || []).filter(a => !(mDraft.removeAtts || []).includes(a[0]) && (a[2] === '照片' || /\.pdf$/i.test(a[5] || ''))).map(a => ({ name: a[5], get: () => getFile(a[3]) }))];
+  const out = []; let skipped = 0;
+  for (const f of list) {
+    if (out.length >= 8) { skipped++; continue; }
+    try {
+      const b = await f.get();
+      if (/^image\//.test(b.type)) { const p = await loadPhoto(b, 1568, 1600); out.push({ name: f.name, mediaType: 'image/jpeg', data: p.b64 }); }
+      else if (b.type === 'application/pdf' && b.size < 4 * 1048576) out.push({ name: f.name, mediaType: 'application/pdf', data: await toB64(b) });
+      else skipped++;
+    } catch (e) { skipped++; }
+  }
+  return { files: out, skipped };
+}
 $('btnSum').onclick = async () => {
   collectMeet();
-  if (!mDraft.m.content.trim()) { status('先輸入談話內容', 2000); return; }
-  $('btnSum').disabled = true; $('sumState').textContent = '整理中…';
+  const hasFiles = mDraft.files.length || (mDraft.oldAtts || []).length;
+  if (!mDraft.m.content.trim() && !hasFiles) { status('先輸入談話內容或加上附件', 2000); return; }
+  $('btnSum').disabled = true; $('sumState').textContent = hasFiles ? '準備附件…' : '整理中…';
   try {
-    const ctx = [mDraft.m.date, mDraft.m.place, mDraft.m.topic, mDraft.m.parts.map(p => p.name).join('、')].filter(Boolean).join('；');
-    const r = await ai('summarize', { text: mDraft.m.content, context: ctx });
+    const { files, skipped } = await aiFiles();
+    $('sumState').textContent = '整理中…' + (files.length ? `（含 ${files.length} 個附件）` : '');
+    const ctx = [mDraft.m.date, mDraft.m.place, mDraft.m.topic, mDraft.m.parts.map(p => { const e = ents.get(p.key); return p.name + (e?.org ? '（' + e.org + '）' : ''); }).join('、')].filter(Boolean).join('；');
+    const r = await ai('summarize', { text: mDraft.m.content, context: ctx, files });
     $('mSummary').value = r.text; collectMeet(); await DB.put('items', mDraft);
-    $('sumState').textContent = '完成，可以再修改';
+    $('sumState').textContent = '完成，可以再修改' + (skipped ? `（${skipped} 個附件格式不支援或太大，未讀取）` : '');
   } catch (e) { $('sumState').textContent = e.message; }
   finally { $('btnSum').disabled = false; }
 };
 
+function editMeeting(m) {
+  const parts = D.parts.filter(p => p[0] === m[0]).map(p => { const k = pidKey.get(p[1]); const e = ents.get(k); return { key: k || ('P:' + p[1]), name: e?.name || '', contact: e?.contact?.resourceName || '', pid: p[1] }; });
+  const [date, time] = String(m[1] || '').split(' ');
+  mDraft = { id: EDIT_ID, kind: 'draft', status: 'draft', editId: m[0],
+    m: { date: date || today(), time: time || '09:00', dur: String(m[7] || '60'), place: m[2] || '', topic: m[3] || '', content: m[4] || '', summary: m[5] || '', parts, cal: !!m[6] },
+    files: [], oldAtts: D.atts.filter(a => a[1] === m[0]), removeAtts: [] };
+  DB.put('items', mDraft);
+  try { localStorage.setItem('activeDraft', EDIT_ID); } catch (e) {}
+  renderDraft(); show('meet');
+}
+
 $('btnMeetSave').onclick = async () => {
   collectMeet();
-  const m = mDraft.m;
+  const m = mDraft.m, edit = mDraft.id === EDIT_ID;
   if (!m.parts.length && !m.topic && !m.content.trim()) { status('至少要有對象、主題或內容', 2500); return; }
-  const it = { id: uid('M'), kind: 'meeting', status: 'queued', created: Date.now(), queuedAt: Date.now(), m: JSON.parse(JSON.stringify(m)), files: mDraft.files };
-  await DB.put('items', it);
-  await DB.del('items', DRAFT_ID); await loadDraft();
-  status('已排入上傳', 1500); refreshQueue(); pumpSave();
+  const mid = edit ? mDraft.editId : uid('M');
+  const pids = m.parts.map(p => (p.pid && D.people.some(r => r[0] === p.pid)) ? p.pid : ensurePid(p.key, p));
+  const old = D.meets.find(r => r[0] === mid);
+  const row = [mid, `${m.date} ${m.time}`, m.place, m.topic, m.content, m.summary, old?.[6] || '', m.dur, nowStr()];
+  const ops = [...takePeopleOps(), { s: '會面', t: edit ? 'upsert' : 'append', ...(edit ? { row } : { rows: [row] }) },
+    edit ? { s: '會面參與者', t: 'replaceWhere', col: 0, val: mid, rows: pids.map(p => [mid, p]) } : (pids.length ? { s: '會面參與者', t: 'append', rows: pids.map(p => [mid, p]) } : null),
+    ...(mDraft.removeAtts || []).map(id => ({ s: '附件', t: 'deleteWhere', val: id }))].filter(Boolean);
+  const files = mDraft.files;
+  await DB.del('items', mDraft.id);
+  await queue({ kind: 'meeting', mid, edit, m: JSON.parse(JSON.stringify(m)), files }, ops);
+  await useDraft(NEW_ID);
+  status(edit ? '已更新，背景同步到雲端' : '已存檔，背景上傳', 1500);
 };
-$('btnMeetClear').onclick = async () => { if (!confirmInline('btnMeetClear', '確定清空？')) return; await DB.del('items', DRAFT_ID); await loadDraft(); };
+$('btnMeetClear').onclick = async () => {
+  if (mDraft.id === EDIT_ID) { await DB.del('items', EDIT_ID); await useDraft(NEW_ID); return; }
+  if (!confirmInline($('btnMeetClear'), '確定清空？')) return;
+  await DB.del('items', NEW_ID); await useDraft(NEW_ID);
+};
 
-async function resolvePerson(p) {
-  if (p.pid && D.people.some(r => r[0] === p.pid)) return p.pid;
-  if (p.contact) { const ex = D.people.find(r => r[3] === p.contact); if (ex) return ex[0]; }
-  const e = ents.get(p.key);
-  const tags = [...(e?.tags || [])].map(id => groups.find(g => g.id === id)?.name).filter(Boolean).join('、');
-  const row = [uid('P'), p.name, '', p.contact || '', tags, '', nowStr()];
-  await appendRows('人物', [row]); D.people.push(row); buildIndex();
-  return row[0];
-}
+const calBody = m => {
+  const start = new Date(`${m.date}T${m.time}:00`), end = new Date(start.getTime() + (+m.dur || 60) * 60000);
+  const iso = d => ymd(d) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':00';
+  const names = m.parts.map(p => p.name).join('、');
+  return {
+    summary: '會面：' + (m.topic ? m.topic + (names ? '（' + names + '）' : '') : names || '會面'),
+    location: m.place || '', description: [names && '對象：' + names, m.summary || m.content, '（由名片會面紀錄 App 建立）'].filter(Boolean).join('\n\n'),
+    start: { dateTime: iso(start), timeZone: 'Asia/Taipei' }, end: { dateTime: iso(end), timeZone: 'Asia/Taipei' }
+  };
+};
 async function saveMeeting(it) {
   const m = it.m, title = (m.topic || m.parts.map(p => p.name).join('、') || '會面').slice(0, 40);
-  it.mid = it.mid || uid('M');
+  // 1. 會面列、參與者等（手機上已先套用）
+  await runOps(it);
+  // 2. 附件
   if (it.files.length) {
     const fid = await step(it, 'folderId', () => monthFolder(m.date.slice(0, 7)));
     it.fileIds = it.fileIds || [];
@@ -764,49 +1189,59 @@ async function saveMeeting(it) {
       it.fileIds[i] = await upload(f.blob, `${m.date}_${title}_${f.name}`, fid, f.blob.type);
       await DB.put('items', it);
     }
+    await step(it, 'rowA', async () => {
+      const rows = it.files.map((f, i) => [uid('A'), it.mid, attType(f.blob.type), it.fileIds[i], '', f.name, '', nowStr()]);
+      await appendRows('附件', rows); D.atts.push(...rows); return true;
+    });
   }
-  const pids = await step(it, 'pids', async () => { const out = []; for (const p of m.parts) out.push(await resolvePerson(p)); return out; });
-  if (m.cal && hasCal()) await step(it, 'eventId', async () => {
-    const start = new Date(`${m.date}T${m.time}:00`), end = new Date(start.getTime() + (+m.dur || 60) * 60000);
-    const iso = d => ymd(d) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':00';
-    const names = m.parts.map(p => p.name).join('、');
-    const desc = [names && '對象：' + names, m.summary || m.content, '（由名片會面紀錄 App 建立）'].filter(Boolean).join('\n\n');
-    const r = await gfetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', { method: 'POST', json: {
-      summary: '會面：' + (m.topic ? m.topic + (names ? '（' + names + '）' : '') : names || '會面'),
-      location: m.place || undefined, description: desc,
-      start: { dateTime: iso(start), timeZone: 'Asia/Taipei' }, end: { dateTime: iso(end), timeZone: 'Asia/Taipei' } } });
-    return r.id;
-  });
-  await step(it, 'rowM', async () => { const row = [it.mid, `${m.date} ${m.time}`, m.place, m.topic, m.content, m.summary, it.eventId || '', m.dur]; await appendRows('會面', [row]); D.meets.push(row); return true; });
-  if (pids.length) await step(it, 'rowP', async () => { const rows = pids.map(p => [it.mid, p]); await appendRows('會面參與者', rows); D.parts.push(...rows); return true; });
-  if (it.files.length) await step(it, 'rowA', async () => {
-    const rows = it.files.map((f, i) => [uid('A'), it.mid, /^image\//.test(f.blob.type) ? '照片' : /^audio\//.test(f.blob.type) ? '錄音' : '文件', it.fileIds[i], '', f.name]);
-    await appendRows('附件', rows); D.atts.push(...rows); return true;
+  // 3. Google 日曆：已有事件就更新，沒有就新增
+  if (m.cal && hasCal()) await step(it, 'calDone', async () => {
+    const row = D.meets.find(r => r[0] === it.mid);
+    let ev = row?.[6] || '';
+    const body = calBody(m);
+    if (ev) {
+      try { await gfetch('https://www.googleapis.com/calendar/v3/calendars/primary/events/' + encodeURIComponent(ev), { method: 'PATCH', json: body }); }
+      catch (e) { if (e.status === 404 || e.status === 410) ev = ''; else throw e; }
+    }
+    if (!ev) {
+      ev = (await gfetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', { method: 'POST', json: body })).id;
+      const op = { s: '會面', t: 'upsert', row: padRow(Object.assign([], row || [], { 6: ev }), SHEETS['會面'].length) };
+      op.row[0] = it.mid;
+      await applyRemote(op); applyLocal(op);
+    }
+    return true;
   });
 }
 
-function meetEl(m, opts = {}) {
+function meetEl(m) {
   const names = partNames(m[0]).join('、');
   const atts = D.atts.filter(a => a[1] === m[0]);
   const det = el('details', {},
     el('summary', {}, el('div', { className: 'item', style: 'border:0;padding:0' },
-      el('div', {}, el('b', { textContent: m[3] || names || '會面' }), el('div', { className: 'mute', textContent: [opts.noNames ? '' : (m[3] ? names : ''), m[2]].filter(Boolean).join('・') }), opts.snip || null),
+      el('div', {}, el('b', { textContent: m[3] || names || '會面' }), el('div', { className: 'mute', textContent: [m[3] ? names : '', m[2]].filter(Boolean).join('・') })),
       el('span', { className: 'when', textContent: m[1] || '' }))));
   const body = el('div', { style: 'padding:8px 0 4px' });
   if (m[5]) body.append(el('div', { className: 'f', textContent: '重點摘要' }), el('div', { className: 'pre', textContent: m[5] }));
   if (m[4]) body.append(el('div', { className: 'f', textContent: '談話內容' }), el('div', { className: 'pre', textContent: m[4] }));
-  if (atts.length) { body.append(el('div', { className: 'f', textContent: '附件' })); for (const a of atts) body.append(el('div', {}, el('a', { href: driveLink(a[3]), target: '_blank', rel: 'noopener', textContent: (a[2] || '檔案') + '：' + (a[5] || a[3]) }))); }
-  if (!opts.noNames) {
-    const ps = D.parts.filter(p => p[0] === m[0]).map(p => pidKey.get(p[1])).filter(Boolean);
-    if (ps.length) { const r = el('div', { className: 'row' }); for (const k of ps) { const b = el('button', { type: 'button', className: 'ghost small', textContent: ents.get(k)?.name || '' }); b.onclick = () => openPerson(k, view); r.append(b); } body.append(r); }
+  if (atts.length) {
+    body.append(el('div', { className: 'f', textContent: '附件' }));
+    for (const a of atts) body.append(el('div', {}, fileLink(a[3], (a[2] || '檔案') + '：' + (a[5] || a[3]), a[2])));
   }
+  const r = el('div', { className: 'row' });
+  const eb = el('button', { type: 'button', className: 'small', textContent: '編輯／補充' }); eb.onclick = () => editMeeting(m);
+  r.append(eb);
+  for (const k of D.parts.filter(p => p[0] === m[0]).map(p => pidKey.get(p[1])).filter(Boolean)) {
+    if (view === 'person' && k === curPerson) continue;
+    const b = el('button', { type: 'button', className: 'ghost small', textContent: ents.get(k)?.name || '' }); b.onclick = () => openPerson(k, view === 'person' ? backTo : view); r.append(b);
+  }
+  body.append(r);
   det.append(body);
   return el('div', { className: 'item', style: 'display:block' }, det);
 }
 function renderRecentMeets() {
   const box = $('recentMeets'); box.textContent = '';
   const rows = [...D.meets].sort((a, b) => String(b[1]).localeCompare(String(a[1]))).slice(0, 20);
-  if (!rows.length) { box.append(el('p', { className: 'mute', textContent: '還沒有會面紀錄。' })); return; }
+  if (!rows.length) { box.append(el('p', { className: 'mute', textContent: ready ? '還沒有會面紀錄。' : '登入後顯示' })); return; }
   for (const m of rows) box.append(meetEl(m));
 }
 
@@ -849,7 +1284,7 @@ function runSearch() {
     if (q) {
       if (e.text.includes(q) || (qd.length >= 4 && e.phones.some(p => p.includes(qd)))) hit = true;
       const mm = ms.find(m => norm([m[2], m[3], m[4], m[5]].join(' ')).includes(q));
-      if (mm) { hit = true; const src = [m4(mm, raw)].find(Boolean); snip = el('span', { className: 'snip' }, `${String(mm[1]).slice(0, 10)}：`, hl(src, raw)); }
+      if (mm) { hit = true; const r = raw.toLowerCase(); const src = [mm[5], mm[4], mm[3], mm[2]].find(x => String(x || '').toLowerCase().includes(r)) || mm[5] || mm[4] || mm[3]; snip = el('span', { className: 'snip' }, `${String(mm[1]).slice(0, 10)}：`, hl(src, raw)); }
     }
     if (!hit) continue;
     out.push({ e, snip, last: ms.reduce((a, m) => (m[1] > a ? m[1] : a), '') });
@@ -862,47 +1297,17 @@ function runSearch() {
     box.append(it);
   }
 }
-function m4(m, raw) { const r = raw.toLowerCase(); return [m[5], m[4], m[3], m[2]].find(x => String(x || '').toLowerCase().includes(r)) || m[5] || m[4] || m[3]; }
-
-/* ================= 人物頁 ================= */
-function openPerson(key, from) {
-  const e = ents.get(key); if (!e) return;
-  backTo = from || 'search';
-  const h = $('pHead'); h.textContent = '';
-  h.append(el('h2', { style: 'font-size:22px;margin:0', textContent: e.name }));
-  if (e.en) h.append(el('div', { className: 'mute', textContent: e.en }));
-  if (e.org) h.append(el('div', { textContent: e.org }));
-  const phones = new Map();
-  for (const p of e.contact?.phoneNumbers || []) phones.set(digits(p.value), p.value);
-  for (const c of e.cards) for (const l of String(c[6] || '').split('\n')) if (l.trim()) { const v = l.replace(/^\S+\s/, ''); if (!phones.has(digits(v))) phones.set(digits(v), v); }
-  for (const v of phones.values()) h.append(el('div', {}, el('a', { href: 'tel:' + v.replace(/#.*/, '').replace(/[^\d+]/g, ''), textContent: v })));
-  const mails = new Set([...(e.contact?.emailAddresses || []).map(x => x.value), ...e.cards.flatMap(c => String(c[7] || '').split('\n'))].filter(Boolean));
-  for (const v of mails) h.append(el('div', {}, el('a', { href: 'mailto:' + v, textContent: v })));
-  const tg = [...e.tags].map(id => groups.find(g => g.id === id)?.name).filter(Boolean);
-  if (tg.length) { const t = el('div', { className: 'tags', style: 'margin-top:8px' }); for (const n of tg) t.append(el('span', { className: 'tag', textContent: n })); h.append(t); }
-  const r = el('div', { className: 'row' });
-  const nb = el('button', { type: 'button', textContent: '新增會面' });
-  nb.onclick = async () => { await loadDraft(); addPart(e); show('meet'); };
-  r.append(nb);
-  if (e.contact) r.append(el('a', { className: 'btn ghost small', href: 'https://contacts.google.com/person/' + e.contact.resourceName.split('/')[1], target: '_blank', rel: 'noopener', textContent: 'Google 聯絡人' }));
-  h.append(r);
-
-  const tl = $('pTimeline'); tl.textContent = '';
-  const evs = [...e.meets.map(m => ({ d: String(m[1]), m })), ...e.cards.map(c => ({ d: String(c[12] || ''), c }))].sort((a, b) => b.d.localeCompare(a.d));
-  if (!evs.length) tl.append(el('p', { className: 'mute', textContent: '還沒有名片或會面紀錄。' }));
-  for (const v of evs) {
-    if (v.m) tl.append(el('div', { className: 'ev' }, meetEl(v.m, { noNames: false })));
-    else {
-      const c = v.c, links = el('div', { className: 'row', style: 'margin-top:4px' });
-      for (const [id, t] of [[c[10], '正面'], [c[11], '反面'], [c[14], '原始照片']]) if (id) links.append(el('a', { href: driveLink(id), target: '_blank', rel: 'noopener', textContent: t }));
-      tl.append(el('div', { className: 'ev cardev' }, el('div', { className: 'd', textContent: (c[12] || '') + '　取得名片' }), el('div', { textContent: [c[3], c[4], c[5]].filter(Boolean).join('・') }), links));
-    }
-  }
-  show('person');
-}
 
 /* ================= 設定 ================= */
-$('btnOut').onclick = () => { if (token && window.google) google.accounts.oauth2.revoke(token, () => {}); token = null; try { localStorage.removeItem('tk'); } catch (e) {} ready = false; show('signin'); };
+$('ver').textContent = `v${APP_VERSION}（${APP_DATE} 更新）`;
+$('changes').append(...CHANGES.map(t => el('li', { textContent: t })));
+function setSyncState(up, err) {
+  const s = $('syncState'); if (!s) return;
+  s.textContent = (syncing ? '同步中…' : '上次與雲端同步：' + fmtTime(lastSync)) +
+    (up ? `；待上傳 ${up} 筆` : '') + (err ? `；上傳失敗 ${err} 筆（到「名片」分頁重試）` : '') + (token ? '' : '；目前未登入');
+}
+$('btnSync').onclick = () => { if (!token) { login(); return; } sync(true); };
+$('btnOut').onclick = () => { if (token && window.google) google.accounts.oauth2.revoke(token, () => {}); token = null; try { localStorage.removeItem('tk'); } catch (e) {} show('signin'); };
 $('btnPing').onclick = async () => {
   $('aiState').className = 'mute'; $('aiState').textContent = '測試中…';
   try {
@@ -912,10 +1317,15 @@ $('btnPing').onclick = async () => {
     $('aiState').className = 'okc'; $('aiState').textContent = `連線正常：${j.email}，模型 ${j.model}，金鑰${j.keySet ? '已設定' : '尚未設定'}`;
   } catch (e) { $('aiState').className = 'err'; $('aiState').textContent = e.message; }
 };
+$('btnClearImg').onclick = async () => { if (!confirmInline($('btnClearImg'), '確定清除？')) return; await DB.clear('imgs'); refreshLocal(); status('已清除圖片快取', 1500); };
 async function refreshLocal() {
-  const [ps, its] = await Promise.all([DB.all('photos'), DB.all('items')]);
-  const size = [...ps.map(p => p.blob?.size || 0), ...its.map(i => (i.front?.size || 0) + (i.back?.size || 0) + (i.files || []).reduce((a, f) => a + f.blob.size, 0))].reduce((a, b) => a + b, 0);
-  $('localState').textContent = `照片 ${ps.length} 張、待處理項目 ${its.filter(i => i.kind !== 'draft').length} 筆，約 ${(size / 1048576).toFixed(1)} MB。上傳完成後會自動清除。` + (hasCal() ? '' : ' 尚未允許 Google 日曆權限，會面不會同步到日曆；登出後重新登入並勾選即可。');
+  setSyncState();
+  const [ps, its, im] = await Promise.all([DB.all('photos'), DB.all('items'), DB.all('imgs').catch(() => [])]);
+  const size = [...ps.map(p => p.blob?.size || 0), ...its.map(i => (i.front?.size || 0) + (i.back?.size || 0) + (i.files || []).reduce((a, f) => a + (f.blob?.size || 0), 0))].reduce((a, b) => a + b, 0);
+  const imSize = im.reduce((a, r) => a + (r.size || 0), 0);
+  $('localState').textContent = `待處理：照片 ${ps.length} 張、項目 ${its.filter(i => i.kind !== 'draft').length} 筆，約 ${(size / 1048576).toFixed(1)} MB（上傳完成後自動清除）。` +
+    `資料快取：${D.people.length} 人、${D.cards.length} 張名片、${D.meets.length} 次會面。圖片快取：${im.length} 個檔案、${(imSize / 1048576).toFixed(1)} MB（上限 ${IMG_CACHE_MAX / 1048576} MB，自動清除最久未看的）。` +
+    (hasCal() || !token ? '' : ' 尚未允許 Google 日曆權限，會面不會同步到日曆；登出後重新登入並勾選即可。');
 }
 
 /* ================= 開始 ================= */
@@ -924,10 +1334,11 @@ async function boot() {
   const s = el('script', { src: 'https://accounts.google.com/gsi/client', async: true }); s.onload = initGis;
   s.onerror = () => { $('err').textContent = '無法載入 Google 登入，請確認網路。'; };
   document.head.append(s);
-  // 中斷的辨識改回待處理
+  // 中斷的辨識、上傳改回待處理
   for (const p of await DB.all('photos')) if (p.status === 'scanning') { p.status = 'pending'; await DB.put('photos', p); }
   for (const i of await DB.all('items')) if (i.status === 'saving') { i.status = 'queued'; await DB.put('items', i); }
-  await loadDraft();
+  let ad = NEW_ID; try { ad = localStorage.getItem('activeDraft') || NEW_ID; } catch (e) {}
+  await useDraft(ad);
   loadToken();
   if (token || everLoggedIn()) start(); else show('signin');
 }

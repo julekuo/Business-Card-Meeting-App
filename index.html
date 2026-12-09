@@ -95,6 +95,20 @@ code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:13px;overf
 details summary{cursor:pointer;list-style:none}
 details summary::-webkit-details-marker{display:none}
 a{color:var(--brand)}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.thumb{width:76px;height:76px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;flex:none}
+.phead{display:flex;gap:12px;align-items:flex-start}
+.phead .thumb{width:96px;height:64px}
+.note{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg);font-size:14px}
+.item.gone b,.item.gone a{text-decoration:line-through;opacity:.6}
+.viewer{position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:30;display:flex;flex-direction:column}
+.vbar{display:flex;gap:10px;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;color:#fff}
+.vbar a{color:#fff}
+.vbar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vbody{flex:1;display:flex;align-items:center;justify-content:center;overflow:auto;color:#fff;padding:8px}
+.vbody img{max-width:100%;max-height:100%;object-fit:contain}
+.vbody a{color:#fff}
+ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
 </style>
 </head>
 <body>
@@ -166,7 +180,7 @@ a{color:var(--brand)}
   <!-- 會面 -->
   <section class="hide" id="v-meet">
     <div class="card">
-      <h2>新增會面</h2>
+      <h2 id="mHead">新增會面</h2>
       <div class="three">
         <label class="f" style="margin:0">日期<input type="date" id="mDate"></label>
         <label class="f" style="margin:0">時間<input type="time" id="mTime"></label>
@@ -182,7 +196,7 @@ a{color:var(--brand)}
       <label class="f">談話內容<textarea id="mContent" style="min-height:140px" placeholder="可以按鍵盤上的麥克風，用說的輸入"></textarea></label>
       <div class="row"><button class="ghost small" type="button" id="btnSum">AI 整理重點</button><span class="mute" id="sumState"></span></div>
       <label class="f">重點摘要<textarea id="mSummary" style="min-height:100px"></textarea></label>
-      <div class="f">附件（照片、文件、錄音檔）</div>
+      <div class="f">附件（照片、文件、錄音檔；AI 整理時會一併讀取照片與 PDF）</div>
       <div id="mFiles" class="list"></div>
       <div class="row">
         <label class="btn ghost small">拍照<input type="file" accept="image/*" capture="environment" id="mCam"></label>
@@ -223,6 +237,44 @@ a{color:var(--brand)}
   <!-- 人物 -->
   <section class="hide" id="v-person">
     <div class="card" id="pHead"></div>
+    <div class="card hide" id="pEdit">
+      <h2>編輯人物</h2>
+      <p class="mute hide" id="eNoContact" style="margin:0">這個人沒有對應的 Google 聯絡人，只會更新 App 的資料表。</p>
+      <div class="two">
+        <label class="f">姓名<input type="text" id="eName" autocomplete="off"></label>
+        <label class="f">英文姓名<input type="text" id="eNameEn" autocomplete="off"></label>
+      </div>
+      <label class="f">單位<input type="text" id="eCompany" autocomplete="off"></label>
+      <div class="two">
+        <label class="f">部門<input type="text" id="eDept" autocomplete="off"></label>
+        <label class="f">職稱<input type="text" id="eTitle" autocomplete="off"></label>
+      </div>
+      <div class="f">電話</div><div id="ePhones"></div>
+      <button class="ghost small" type="button" id="addEPhone" style="margin-top:6px">＋ 電話</button>
+      <div class="f">Email</div><div id="eEmails"></div>
+      <button class="ghost small" type="button" id="addEEmail" style="margin-top:6px">＋ Email</button>
+      <label class="f">地址<input type="text" id="eAddr" autocomplete="off"></label>
+      <label class="f">備註（個性、喜好、背景、交辦事項…）<textarea id="eNote"></textarea></label>
+      <div id="eTagsWrap"><div class="f">標籤</div><div class="tags" id="eTags" style="margin-top:6px"></div></div>
+      <div class="row" style="margin-top:16px"><button type="button" id="btnPSave" class="grow">儲存</button><button class="ghost" type="button" id="btnPCancel">取消</button></div>
+      <p class="mute" style="margin:8px 0 0">會同步更新 Google 聯絡人。</p>
+    </div>
+    <div class="card">
+      <h2>相關人物</h2>
+      <div class="list" id="pRels"></div>
+      <div class="f">新增：先選關係，再搜尋人名（對方是這個人的…）</div>
+      <div class="two"><select id="rType"></select><input type="text" id="rNote" placeholder="備註（選填）" autocomplete="off"></div>
+      <input type="search" id="rWho" placeholder="輸入姓名或單位" autocomplete="off">
+      <div class="sugg hide" id="rSugg"></div>
+    </div>
+    <div class="card">
+      <h2>檔案與照片</h2>
+      <div id="pFileList"></div>
+      <div class="row">
+        <label class="btn ghost small">拍照<input type="file" accept="image/*" capture="environment" id="pCam"></label>
+        <label class="btn ghost small">選檔案<input type="file" multiple id="pPick"></label>
+      </div>
+    </div>
     <div class="card"><h2>時間軸</h2><div class="tl" id="pTimeline"></div></div>
   </section>
 
@@ -243,8 +295,20 @@ a{color:var(--brand)}
       <p class="mute">換手機時，在新手機安裝 App、用同一個 Google 帳號登入，就會自動找回雲端硬碟裡的資料表與檔案。只有「尚未上傳」的項目存在手機本機。</p>
     </div>
     <div class="card">
+      <h2>同步</h2>
+      <p class="mute" id="syncState"></p>
+      <p class="mute">資料存一份在手機，打開 App 立即顯示；回到 App 超過 5 分鐘、或開著每 15 分鐘，自動與雲端同步。</p>
+      <div class="row"><button class="ghost small" type="button" id="btnSync">立即同步</button></div>
+    </div>
+    <div class="card">
       <h2>手機暫存</h2>
       <p class="mute" id="localState"></p>
+      <div class="row"><button class="ghost small" type="button" id="btnClearImg">清除圖片快取</button></div>
+    </div>
+    <div class="card">
+      <h2>版本</h2>
+      <p style="margin:0"><b id="ver"></b></p>
+      <ul class="chg" id="changes"></ul>
     </div>
   </section>
 </main>
@@ -255,6 +319,10 @@ a{color:var(--brand)}
   <button type="button" data-tab="settings"><b>⚙</b>設定</button>
 </nav>
 <div class="status hide" id="status" role="status"></div>
+<div class="viewer hide" id="viewer" role="dialog" aria-modal="true" aria-label="檢視檔案">
+  <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
+  <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
+</div>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>

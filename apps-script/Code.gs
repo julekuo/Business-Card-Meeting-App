@@ -30,7 +30,7 @@ function doPost(e) {
       return json_({ ok: true, result: scanCard_(body.image, body.mode) });
     }
     if (body.action === 'summarize') {
-      return json_({ ok: true, result: summarize_(body.text, body.context) });
+      return json_({ ok: true, result: summarize_(body.text, body.context, body.files) });
     }
     return json_({ ok: false, error: 'unknown_action' });
   } catch (err) {
@@ -156,25 +156,41 @@ function scanCard_(image, mode) {
 
 /* ---------- 會面內容整理重點 ---------- */
 
-function summarize_(text, context) {
-  if (!text || !String(text).trim()) throw new Error('no_text');
+function summarize_(text, context, files) {
+  files = (files || []).filter(function (f) { return f && f.data; }).slice(0, 8);
+  text = String(text || '').trim();
+  if (!text && !files.length) throw new Error('no_text');
   const prompt = [
-    '以下是一次會面後，使用者用手機語音輸入記下的談話內容，可能有錯字、同音字或口語贅詞。',
+    '以下是一次會面的紀錄：使用者用手機語音輸入的談話內容（可能有錯字、同音字或口語贅詞），' +
+      (files.length ? '以及會面附上的照片或文件（例如簡報、名片、現場照片、會議資料）。' : '沒有附件。'),
     context ? '會面資訊：' + context : '',
-    '請整理成重點，規則：',
-    '- 繁體中文，條列 3～8 點，每點一句話，用「・」開頭。',
-    '- 保留人名、單位、數字、金額、日期與地點；明顯的語音辨識錯字可依上下文修正。',
-    '- 對方承諾或需要後續處理的事，另起一行「待辦：」條列。',
-    '- 不要加入原文沒有的推測。只輸出重點本身。',
+    '請用繁體中文整理，格式固定如下（沒有內容的段落整段省略）：',
+    '重點',
+    '・3～8 點，每點一句話',
+    '人：出現的人物與其單位、職稱、角色',
+    '事：討論或處理的事項、案件名稱',
+    '時：提到的日期、期限、時程',
+    '地：提到的地點、地址、地號、案場',
+    '物：提到的文件、物品、金額、數量、規格',
+    '待辦：誰要在何時做什麼，一行一件，用「・」開頭',
+    '規則：保留人名、單位、數字、金額、日期與地點；明顯的語音辨識錯字可依上下文與附件修正；',
+    '附件中的重要資訊要併入對應段落；不要加入原文與附件都沒有的推測。只輸出上述內容，不要加標題或說明。',
     '',
     '談話內容：',
-    String(text)
+    text || '（沒有文字，請只依附件整理）'
   ].filter(function (x) { return x !== ''; }).join('\n');
+  const content = files.map(function (f) {
+    if (f.mediaType === 'application/pdf') {
+      return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.data }, title: f.name || '附件' };
+    }
+    return { type: 'image', source: { type: 'base64', media_type: f.mediaType || 'image/jpeg', data: f.data } };
+  });
+  content.push({ type: 'text', text: prompt });
   const data = callClaude_({
     model: model_(),
-    max_tokens: 4000,
+    max_tokens: 6000,
     output_config: { effort: 'low' },
-    messages: [{ role: 'user', content: prompt }]
+    messages: [{ role: 'user', content: content }]
   });
   if (data.stop_reason === 'refusal') throw new Error('ai_refused');
   return {
