@@ -11,28 +11,37 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-512.png">
 <style>
-:root{--bg:#f6f4ee;--ink:#1d2a33;--mute:#5d6b75;--brand:#173f5f;--acc:#d6782e;--card:#fff;--line:#e2ded3;--ok:#2e7d4f;--bad:#b3261e;--sel:#e3edf5}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1a22;--ink:#e9eef1;--mute:#9aa9b3;--brand:#2b6a96;--card:#16242e;--line:#26363f;--sel:#1d3a50}}
+:root{--bg:#f6f4ee;--ink:#1d2a33;--mute:#5d6b75;--brand:#173f5f;--acc:#d6782e;--card:#fff;--line:#e2ded3;--ok:#2e7d4f;--bad:#b3261e;--nav:64px}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a22;--ink:#e9eef1;--mute:#9aa9b3;--brand:#2b6a96;--card:#16242e;--line:#26363f}}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;min-height:100vh}
-header{background:var(--brand);color:#fff;padding:calc(env(safe-area-inset-top) + 12px) 16px 12px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:5}
-header img{width:32px;height:32px;border-radius:8px}
+header{background:var(--brand);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
+header img{width:30px;height:30px;border-radius:7px}
 header h1{font-size:18px;margin:0;font-weight:600;flex:1}
-header button{min-height:38px;padding:0 12px;background:rgba(255,255,255,.14);font-weight:500}
-main{max-width:640px;margin:0 auto;padding:16px 14px calc(env(safe-area-inset-bottom) + 32px)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+header button{min-height:36px;padding:0 12px;background:rgba(255,255,255,.14);font-weight:500;font-size:14px}
+#loginBar{background:#fff4e5;color:#5a3a12;padding:10px 14px;display:flex;gap:10px;align-items:center;font-size:14px;position:sticky;top:calc(env(safe-area-inset-top) + 50px);z-index:4;border-bottom:1px solid #f0d9b5}
+#loginBar span{flex:1}
+#loginBar button{min-height:38px;font-size:14px}
+main{max-width:640px;margin:0 auto;padding:14px 12px calc(env(safe-area-inset-bottom) + var(--nav) + 24px)}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav button{background:transparent;color:var(--mute);border-radius:0;min-height:var(--nav);flex-direction:column;gap:0;font-size:13px;font-weight:500;padding:0}
+nav button b{font-size:20px;line-height:1.2;font-weight:400}
+nav button[aria-current=true]{color:var(--brand);font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
 .card h2{font-size:17px;margin:0 0 8px}
 .mute{color:var(--mute);font-size:14px}
-button,.btn{font:inherit;min-height:46px;padding:0 18px;border-radius:10px;border:0;background:var(--brand);color:#fff;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button,.btn{font:inherit;min-height:46px;padding:0 16px;border-radius:10px;border:0;background:var(--brand);color:#fff;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
 button.ghost,.btn.ghost{background:transparent;color:var(--brand);border:1px solid var(--line)}
-button.small{min-height:36px;padding:0 12px;font-size:14px;font-weight:500}
+button.small,.btn.small{min-height:38px;padding:0 12px;font-size:14px;font-weight:500}
+button.link{background:none;color:var(--brand);min-height:auto;padding:0;font-weight:500;text-decoration:underline}
 button:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
 button:disabled{opacity:.5}
 .btn input{display:none}
 .big{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.big .btn{min-height:64px;font-size:17px}
-.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.big .btn{min-height:62px;font-size:17px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.grow{flex:1}
 .who{display:flex;align-items:center;gap:12px}
 .who img{width:44px;height:44px;border-radius:50%;background:var(--line)}
 .who b{display:block}
@@ -40,100 +49,188 @@ button:disabled{opacity:.5}
 .tag{border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:500;background:var(--bg);color:var(--ink);cursor:pointer;min-height:36px}
 .tag[aria-pressed=true]{background:var(--brand);color:#fff;border-color:var(--brand)}
 .tag i{font-style:normal;opacity:.65;margin-left:6px;font-size:12px}
-label.f{display:block;margin-top:10px;font-size:13px;color:var(--mute)}
-input[type=text],input[type=email],input[type=tel],input[type=url],textarea,select{font:inherit;font-size:16px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);margin-top:4px}
-textarea{min-height:64px;resize:vertical}
-.multi{display:grid;grid-template-columns:92px 1fr 36px;gap:6px;margin-top:6px;align-items:center}
-.multi.one{grid-template-columns:1fr 36px}
-.multi button{min-height:36px;padding:0;background:transparent;color:var(--mute);border:1px solid var(--line)}
-.shot{width:100%;border-radius:10px;border:1px solid var(--line);display:block;background:#000}
-.shots{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.shots.one{grid-template-columns:1fr}
+.chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;background:var(--brand);color:#fff;padding:4px 6px 4px 12px;font-size:14px}
+.chip button{min-height:26px;width:26px;padding:0;border-radius:50%;background:rgba(255,255,255,.2);font-size:13px}
+label.f,.f{display:block;margin-top:10px;font-size:13px;color:var(--mute)}
+input[type=text],input[type=email],input[type=tel],input[type=url],input[type=date],input[type=time],input[type=search],textarea,select{font:inherit;font-size:16px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);margin-top:4px}
+textarea{min-height:70px;resize:vertical}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.three{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px}
+.multi{display:grid;grid-template-columns:92px 1fr 38px;gap:6px;margin-top:6px;align-items:center}
+.multi.one{grid-template-columns:1fr 38px}
+.multi button{min-height:38px;padding:0;background:transparent;color:var(--mute);border:1px solid var(--line)}
+.shotwrap{position:relative}
+.shot{width:100%;border-radius:10px;border:1px solid var(--line);display:block;background:#000;max-height:60vh;object-fit:contain}
+.rot{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
+.rot button{min-height:40px;width:44px;padding:0;background:rgba(0,0,0,.6);font-size:20px}
+.shots{display:grid;gap:8px}
 .dup{border:1px solid var(--acc);border-radius:10px;padding:10px 12px;margin-top:12px;background:color-mix(in srgb,var(--acc) 8%,var(--card))}
 .dup label{display:flex;gap:8px;align-items:flex-start;padding:6px 0;cursor:pointer}
 .dup input{margin-top:5px;width:18px;height:18px}
-.list .item{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.list .item{display:flex;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);cursor:pointer;align-items:flex-start}
 .list .item:last-child{border:0}
+.list .item>div{flex:1}
 .list .item b{display:block}
-.status{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;max-width:92vw;z-index:20;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.list .item .when{font-size:13px;color:var(--mute);white-space:nowrap}
+.snip{font-size:13px;color:var(--mute);display:block;margin-top:2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+mark{background:#ffe08a;color:inherit;border-radius:3px;padding:0 1px}
+.qstat{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.qstat .pill{border-radius:999px;padding:6px 12px;font-size:14px;background:var(--bg);border:1px solid var(--line)}
+.pill.warn{border-color:var(--bad);color:var(--bad)}
+.status{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + var(--nav) + 14px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:999px;font-size:14px;max-width:92vw;z-index:20;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 .err{color:var(--bad)}
 .okc{color:var(--ok)}
 .hide{display:none!important}
 .prog{font-size:13px;color:var(--mute);margin-left:auto}
 code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:13px;overflow-wrap:anywhere}
-ol{padding-left:22px;margin:8px 0}
-.overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:30;padding:20px}
-.overlay .card{max-width:420px;width:100%}
+.sugg{border:1px solid var(--line);border-radius:10px;margin-top:4px;max-height:260px;overflow:auto;background:var(--card)}
+.sugg div{padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.sugg div:last-child{border:0}
+.tl{border-left:2px solid var(--line);margin-left:6px;padding-left:14px}
+.tl .ev{position:relative;padding:0 0 16px}
+.tl .ev::before{content:"";position:absolute;left:-21px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--brand)}
+.tl .ev.cardev::before{background:var(--acc)}
+.tl .ev .d{font-size:13px;color:var(--mute)}
+.pre{white-space:pre-wrap;overflow-wrap:anywhere}
+details summary{cursor:pointer;list-style:none}
+details summary::-webkit-details-marker{display:none}
+a{color:var(--brand)}
 </style>
 </head>
 <body>
-<header><img src="icon-192.png" alt=""><h1>名片會面紀錄</h1><button class="small hide" id="btnSettings" type="button">設定</button></header>
+<header><img src="icon-192.png" alt=""><h1 id="title">名片會面紀錄</h1><button class="hide" id="btnBackTop" type="button">返回</button></header>
+<div id="loginBar" class="hide"><span>Google 登入已過期。未存檔的資料都保存在手機上，不會遺失。</span><button type="button" id="btnLoginBar" disabled>重新登入</button></div>
 <main>
-  <section class="card hide" id="setup">
-    <h2>尚未設定 Google 用戶端 ID</h2>
-    <p class="mute">請在 <code>config.js</code> 填入 <code>GOOGLE_CLIENT_ID</code>。授權的 JavaScript 來源：<code id="origin"></code></p>
-  </section>
+  <section class="card hide" id="v-setup"><h2>尚未設定</h2><p class="mute">請在 <code>config.js</code> 填入 Google 用戶端 ID。</p></section>
 
-  <section class="card hide" id="signin">
+  <section class="card hide" id="v-signin">
     <h2>登入 Google</h2>
-    <p class="mute">App 會使用您的 Google 聯絡人，以及它自己在雲端硬碟建立的檔案（名片圖與資料表）。不會讀取您其他的雲端硬碟檔案。</p>
+    <p class="mute">App 會使用您的 Google 聯絡人、日曆，以及它自己在雲端硬碟建立的檔案（名片圖、會面附件、資料表）。不會讀取您其他的雲端硬碟檔案。</p>
     <div class="row"><button id="btnIn" type="button" disabled>用 Google 登入</button></div>
     <p class="err" id="err"></p>
   </section>
 
-  <!-- 首頁 -->
-  <section class="hide" id="home">
+  <!-- 名片 -->
+  <section class="hide" id="v-cards">
     <div class="card">
       <div class="big">
-        <label class="btn">📷 拍名片<input type="file" accept="image/*" capture="environment" id="inCam"></label>
+        <label class="btn">拍名片<input type="file" accept="image/*" capture="environment" id="inCam"></label>
         <label class="btn ghost">相簿匯入<input type="file" accept="image/*" multiple id="inLib"></label>
       </div>
-      <p class="mute" style="margin:10px 0 0">一張照片可以同時拍好幾張名片。反面在確認畫面再補拍。</p>
-      <p class="err" id="aiWarn"></p>
+      <p class="mute" style="margin:10px 0 0">照片先存在手機，背景辨識；可以連續拍、隨時離開，回來再確認。</p>
+      <div class="qstat" id="qstat"></div>
+      <div class="row hide" id="reviewRow"><button type="button" id="btnReview" class="grow">開始確認</button></div>
     </div>
     <div class="card">
       <h2>最近存的名片</h2>
-      <div class="list" id="recent"><p class="mute">讀取中…</p></div>
+      <div class="list" id="recentCards"><p class="mute">登入後顯示</p></div>
     </div>
   </section>
 
-  <!-- 確認畫面 -->
-  <section class="hide" id="review">
+  <!-- 確認名片 -->
+  <section class="hide" id="v-review">
     <div class="card">
       <div class="row" style="margin:0"><h2 style="margin:0">確認名片</h2><span class="prog" id="qProg"></span></div>
-      <div class="shots" id="shots" style="margin-top:10px"></div>
-      <div class="row">
-        <label class="btn ghost small">補拍反面<input type="file" accept="image/*" capture="environment" id="inBackCam"></label>
-        <label class="btn ghost small">從相簿選反面<input type="file" accept="image/*" id="inBackLib"></label>
-      </div>
-      <div id="dupBox"></div>
-      <label class="f">姓名<input type="text" id="fName" autocomplete="off"></label>
-      <label class="f">英文姓名<input type="text" id="fNameEn" autocomplete="off"></label>
-      <label class="f">單位<input type="text" id="fCompany" autocomplete="off"></label>
-      <label class="f">部門<input type="text" id="fDept" autocomplete="off"></label>
-      <label class="f">職稱<input type="text" id="fTitle" autocomplete="off"></label>
-      <div class="f">電話</div><div id="fPhones"></div>
-      <button class="ghost small" type="button" id="addPhone" style="margin-top:6px">＋ 電話</button>
-      <div class="f">Email</div><div id="fEmails"></div>
-      <button class="ghost small" type="button" id="addEmail" style="margin-top:6px">＋ Email</button>
-      <label class="f">地址<input type="text" id="fAddr" autocomplete="off"></label>
-      <label class="f">網址<input type="url" id="fWeb" autocomplete="off"></label>
-      <label class="f">備註<textarea id="fNote"></textarea></label>
-      <div class="f">標籤</div>
-      <div class="tags" id="fTags" style="margin-top:6px"></div>
-      <div class="row" style="margin-top:8px"><input type="text" id="newTag" placeholder="新增標籤" style="flex:1;margin:0"><button class="ghost small" type="button" id="btnNewTag">建立</button></div>
-      <div class="row" style="margin-top:18px">
-        <button type="button" id="btnSave" style="flex:1">存檔</button>
-        <button class="ghost" type="button" id="btnSkip">略過</button>
+      <div id="waitBox" class="mute hide" style="margin-top:10px">辨識中，請稍候…</div>
+      <div id="reviewBody">
+        <div class="shots" id="shots" style="margin-top:10px"></div>
+        <div class="row">
+          <label class="btn ghost small">補拍反面<input type="file" accept="image/*" capture="environment" id="inBackCam"></label>
+          <label class="btn ghost small">從相簿選反面<input type="file" accept="image/*" id="inBackLib"></label>
+        </div>
+        <div id="dupBox"></div>
+        <label class="f">姓名<input type="text" id="fName" autocomplete="off"></label>
+        <label class="f">英文姓名<input type="text" id="fNameEn" autocomplete="off"></label>
+        <label class="f">單位<input type="text" id="fCompany" autocomplete="off"></label>
+        <label class="f">部門<input type="text" id="fDept" autocomplete="off"></label>
+        <label class="f">職稱<input type="text" id="fTitle" autocomplete="off"></label>
+        <div class="f">電話</div><div id="fPhones"></div>
+        <button class="ghost small" type="button" id="addPhone" style="margin-top:6px">＋ 電話</button>
+        <div class="f">Email</div><div id="fEmails"></div>
+        <button class="ghost small" type="button" id="addEmail" style="margin-top:6px">＋ Email</button>
+        <label class="f">地址<input type="text" id="fAddr" autocomplete="off"></label>
+        <label class="f">網址<input type="url" id="fWeb" autocomplete="off"></label>
+        <label class="f">備註<textarea id="fNote"></textarea></label>
+        <div class="f">標籤</div>
+        <div class="tags" id="fTags" style="margin-top:6px"></div>
+        <div class="row" style="margin-top:8px"><input type="text" id="newTag" placeholder="新增標籤" style="flex:1;margin:0"><button class="ghost small" type="button" id="btnNewTag">建立</button></div>
+        <div class="row" style="margin-top:18px">
+          <button type="button" id="btnSave" class="grow">存檔，下一張</button>
+          <button class="ghost" type="button" id="btnDiscard">刪除</button>
+        </div>
+        <p class="mute" style="margin:8px 0 0">存檔後在背景上傳，不用等待。</p>
       </div>
     </div>
+  </section>
+
+  <!-- 會面 -->
+  <section class="hide" id="v-meet">
+    <div class="card">
+      <h2>新增會面</h2>
+      <div class="three">
+        <label class="f" style="margin:0">日期<input type="date" id="mDate"></label>
+        <label class="f" style="margin:0">時間<input type="time" id="mTime"></label>
+        <label class="f" style="margin:0">時長<select id="mDur"><option value="30">30 分</option><option value="60" selected>1 小時</option><option value="90">1.5 小時</option><option value="120">2 小時</option><option value="180">3 小時</option></select></label>
+      </div>
+      <label class="f">地點<input type="text" id="mPlace" autocomplete="off"></label>
+      <label class="f">主題<input type="text" id="mTopic" autocomplete="off"></label>
+      <div class="f">對象</div>
+      <div class="tags" id="mParts" style="margin-top:6px"></div>
+      <input type="search" id="mWho" placeholder="輸入姓名或單位搜尋聯絡人" autocomplete="off">
+      <div class="sugg hide" id="mSugg"></div>
+      <p class="mute" style="margin:4px 0 0">新認識的人：先到「名片」拍名片存檔，再回來選。這張表單會自動保留。</p>
+      <label class="f">談話內容<textarea id="mContent" style="min-height:140px" placeholder="可以按鍵盤上的麥克風，用說的輸入"></textarea></label>
+      <div class="row"><button class="ghost small" type="button" id="btnSum">AI 整理重點</button><span class="mute" id="sumState"></span></div>
+      <label class="f">重點摘要<textarea id="mSummary" style="min-height:100px"></textarea></label>
+      <div class="f">附件（照片、文件、錄音檔）</div>
+      <div id="mFiles" class="list"></div>
+      <div class="row">
+        <label class="btn ghost small">拍照<input type="file" accept="image/*" capture="environment" id="mCam"></label>
+        <label class="btn ghost small">選檔案<input type="file" multiple id="mPick"></label>
+      </div>
+      <label class="row" style="margin-top:14px;gap:8px"><input type="checkbox" id="mCal" checked style="width:20px;height:20px"> 同步到 Google 日曆</label>
+      <div class="row" style="margin-top:14px"><button type="button" id="btnMeetSave" class="grow">存檔</button><button class="ghost" type="button" id="btnMeetClear">清空</button></div>
+    </div>
+    <div class="card">
+      <h2>最近的會面</h2>
+      <div class="list" id="recentMeets"><p class="mute">登入後顯示</p></div>
+    </div>
+  </section>
+
+  <!-- 查詢 -->
+  <section class="hide" id="v-search">
+    <div class="card">
+      <input type="search" id="sQ" placeholder="姓名、單位、職稱、談過的內容…" autocomplete="off" style="margin:0">
+      <div class="two">
+        <label class="f">見面日期 從<input type="date" id="sFrom"></label>
+        <label class="f">到<input type="date" id="sTo"></label>
+      </div>
+      <div class="row">
+        <button class="ghost small" type="button" data-range="week">本週</button>
+        <button class="ghost small" type="button" data-range="lastmonth">上個月</button>
+        <button class="ghost small" type="button" data-range="month">本月</button>
+        <button class="ghost small" type="button" data-range="year">今年</button>
+        <button class="link" type="button" id="sClear">清除條件</button>
+      </div>
+      <label class="f">標籤<select id="sTag"><option value="">全部</option></select></label>
+    </div>
+    <div class="card">
+      <p class="mute" id="sCount" style="margin-top:0"></p>
+      <div class="list" id="sResults"></div>
+    </div>
+  </section>
+
+  <!-- 人物 -->
+  <section class="hide" id="v-person">
+    <div class="card" id="pHead"></div>
+    <div class="card"><h2>時間軸</h2><div class="tl" id="pTimeline"></div></div>
   </section>
 
   <!-- 設定 -->
-  <section class="hide" id="settings">
+  <section class="hide" id="v-settings">
     <div class="card">
       <div class="who"><img id="avatar" alt=""><div><b id="name"></b><span class="mute" id="email"></span></div></div>
-      <div class="row"><button class="ghost small" type="button" id="btnOut">登出</button><button class="ghost small" type="button" id="btnBack">返回</button></div>
+      <div class="row"><button class="ghost small" type="button" id="btnOut">登出</button></div>
     </div>
     <div class="card">
       <h2>AI 連線</h2>
@@ -143,459 +240,22 @@ ol{padding-left:22px;margin:8px 0}
     <div class="card">
       <h2>資料位置</h2>
       <p class="mute" id="dataLoc">登入後顯示</p>
+      <p class="mute">換手機時，在新手機安裝 App、用同一個 Google 帳號登入，就會自動找回雲端硬碟裡的資料表與檔案。只有「尚未上傳」的項目存在手機本機。</p>
     </div>
     <div class="card">
-      <h2>聯絡人標籤</h2>
-      <div class="tags" id="allTags"></div>
+      <h2>手機暫存</h2>
+      <p class="mute" id="localState"></p>
     </div>
   </section>
 </main>
-
-<div class="overlay hide" id="relogin"><div class="card"><h2>登入已過期</h2><p class="mute">Google 登入每小時會過期。重新登入後，剛才的內容都還在，再按一次存檔即可。</p><div class="row"><button type="button" id="btnRelogin">重新登入</button></div></div></div>
-<div class="status hide" id="status"></div>
-
+<nav id="nav" class="hide">
+  <button type="button" data-tab="cards"><b>▭</b>名片</button>
+  <button type="button" data-tab="meet"><b>✎</b>會面</button>
+  <button type="button" data-tab="search"><b>⌕</b>查詢</button>
+  <button type="button" data-tab="settings"><b>⚙</b>設定</button>
+</nav>
+<div class="status hide" id="status" role="status"></div>
 <script src="config.js"></script>
-<script>
-{
-const CFG = window.APP_CONFIG || {};
-const CLIENT_ID = CFG.GOOGLE_CLIENT_ID || '';
-const AI_URL = CFG.APPS_SCRIPT_URL || '';
-const SCOPES = ['openid','email','profile','https://www.googleapis.com/auth/contacts','https://www.googleapis.com/auth/drive.file'];
-const ROOT = '名片App', IMG_DIR = '名片圖', SHEET_NAME = '名片會面資料庫';
-const SHEETS = {
-  '人物': ['ID','姓名','英文名','Google聯絡人ID','標籤','備註','建立時間'],
-  '名片': ['ID','人物ID','姓名','單位','部門','職稱','電話','Email','地址','網址','正面圖ID','反面圖ID','取得日期','AI原始結果'],
-  '會面': ['ID','日期時間','地點','主題','談話內容','AI摘要','Google日曆事件ID'],
-  '會面參與者': ['會面ID','人物ID'],
-  '附件': ['ID','會面ID','類型','雲端硬碟檔案ID','AI轉出文字'],
-  '標籤': ['名稱','Google聯絡人群組ID']
-};
-const PHONE_LABEL = {mobile:'手機', work:'公司', fax:'傳真', home:'住家', other:'其他'};
-const PEOPLE = 'https://people.googleapis.com/v1/';
-const $ = id => document.getElementById(id);
-const VIEWS = ['setup','signin','home','review','settings'];
-const show = id => { for (const v of VIEWS) $(v).classList.toggle('hide', v !== id); $('btnSettings').classList.toggle('hide', !['home'].includes(id)); scrollTo(0,0); };
-
-let token = null, tokenClient = null, pendingLogin = null;
-let me = {}, groups = [], contacts = [], people = [];
-let queue = [], qi = 0, cur = null;
-
-/* ---------- 共用 ---------- */
-let stT;
-function status(msg, ms){ const s=$('status'); s.textContent=msg; s.classList.remove('hide'); clearTimeout(stT); if(ms) stT=setTimeout(()=>s.classList.add('hide'),ms); }
-const hideStatus = () => $('status').classList.add('hide');
-const today = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
-const nowStr = () => today()+' '+new Date().toTimeString().slice(0,5);
-const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
-function el(tag, props, ...kids){ const e=document.createElement(tag); Object.assign(e, props||{}); for(const k of kids) if(k!=null) e.append(k); return e; }
-
-/* ---------- 登入 ---------- */
-function saveToken(t, exp, scope){ token=t; try{sessionStorage.setItem('tk',JSON.stringify({t,exp:Date.now()+(exp-60)*1000,scope}))}catch(e){} }
-function loadToken(){ try{ const o=JSON.parse(sessionStorage.getItem('tk')||'null'); if(o&&o.exp>Date.now()&&SCOPES.every(s=>s.startsWith('http')?(o.scope||'').includes(s):true)) return o.t; }catch(e){} return null; }
-function needLogin(){ token=null; try{sessionStorage.removeItem('tk')}catch(e){}; $('relogin').classList.remove('hide'); return new Error('登入已過期，請重新登入'); }
-
-async function gfetch(url, opt={}){
-  if(!token) throw needLogin();
-  const o = Object.assign({}, opt, {headers: Object.assign({Authorization:'Bearer '+token}, opt.headers||{})});
-  if(o.json!==undefined){ o.body=JSON.stringify(o.json); o.headers['Content-Type']='application/json'; delete o.json; }
-  const r = await fetch(url, o);
-  if(r.status===401) throw needLogin();
-  if(!r.ok){ let m=''; try{ m=(await r.json()).error.message }catch(e){}; throw new Error('Google 回應錯誤 '+r.status+(m?'：'+m:'')); }
-  return r.status===204 ? {} : r.json();
-}
-
-function initGis(){
-  tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: CLIENT_ID, scope: SCOPES.join(' '),
-    callback: r => {
-      if(r.error){ $('err').textContent='登入失敗：'+r.error; return; }
-      if(!google.accounts.oauth2.hasGrantedAllScopes(r, ...SCOPES.slice(3))){ $('err').textContent='需要同時允許「聯絡人」與「雲端硬碟中 App 建立的檔案」兩項權限，請再登入一次並全部勾選。'; show('signin'); return; }
-      saveToken(r.access_token, Number(r.expires_in)||3600, r.scope);
-      $('err').textContent=''; $('relogin').classList.add('hide');
-      if(pendingLogin){ const f=pendingLogin; pendingLogin=null; f(); } else start();
-    }
-  });
-  $('btnIn').disabled=false;
-}
-const login = () => tokenClient && tokenClient.requestAccessToken({prompt:''});
-$('btnIn').onclick = login;
-$('btnRelogin').onclick = () => { pendingLogin = () => status('已重新登入',1500); login(); };
-
-/* ---------- 啟動 ---------- */
-async function start(){
-  show('home');
-  if(!AI_URL) $('aiWarn').textContent='尚未設定 AI 轉送網址（config.js 的 APPS_SCRIPT_URL），無法辨識名片。';
-  try{
-    await Promise.all([loadMe(), loadGroups(), loadContacts()]);
-    await ensureStore();
-    renderRecent();
-  }catch(e){ $('recent').textContent = e.message; }
-}
-async function loadMe(){
-  me = await gfetch(PEOPLE+'people/me?personFields=names,emailAddresses,photos');
-  $('name').textContent = me.names?.[0]?.displayName || '';
-  $('email').textContent = me.emailAddresses?.[0]?.value || '';
-  const p = me.photos?.[0]?.url; if(p && p.startsWith('https://')) $('avatar').src=p;
-}
-async function loadGroups(){
-  const r = await gfetch(PEOPLE+'contactGroups?pageSize=1000&groupFields=name,groupType,memberCount');
-  groups = (r.contactGroups||[]).filter(g=>g.groupType==='USER_CONTACT_GROUP')
-    .map(g=>({id:g.resourceName, name:g.formattedName||g.name, n:g.memberCount||0}))
-    .sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant'));
-  const box=$('allTags'); box.textContent='';
-  for(const g of groups) box.append(el('span',{className:'tag',textContent:g.name},el('i',{textContent:g.n+' 人'})));
-}
-async function loadContacts(){
-  contacts=[]; let pt='';
-  do{
-    const r = await gfetch(PEOPLE+'people/me/connections?pageSize=1000&personFields=names,emailAddresses,phoneNumbers,organizations,memberships'+(pt?'&pageToken='+encodeURIComponent(pt):''));
-    contacts.push(...(r.connections||[])); pt=r.nextPageToken||'';
-  }while(pt);
-}
-
-/* ---------- 雲端硬碟與試算表 ---------- */
-const store = {};
-async function driveFind(q){ const r=await gfetch('https://www.googleapis.com/drive/v3/files?fields=files(id,name)&q='+encodeURIComponent(q+" and trashed=false")); return r.files?.[0]; }
-async function folder(name, parent){
-  const q = `name='${name}' and mimeType='application/vnd.google-apps.folder'`+(parent?` and '${parent}' in parents`:'');
-  const f = await driveFind(q); if(f) return f.id;
-  const r = await gfetch('https://www.googleapis.com/drive/v3/files?fields=id',{method:'POST',json:{name,mimeType:'application/vnd.google-apps.folder',parents:parent?[parent]:undefined}});
-  return r.id;
-}
-async function ensureStore(){
-  let cached={}; try{cached=JSON.parse(localStorage.getItem('store')||'{}')}catch(e){}
-  if(cached.owner===me.emailAddresses?.[0]?.value && cached.sheet){ Object.assign(store,cached); }
-  else{
-    store.root = await folder(ROOT);
-    store.img = await folder(IMG_DIR, store.root);
-    const f = await driveFind(`name='${SHEET_NAME}' and mimeType='application/vnd.google-apps.spreadsheet'`);
-    store.sheet = f ? f.id : await createSheet();
-    store.owner = me.emailAddresses?.[0]?.value;
-    try{localStorage.setItem('store',JSON.stringify(store))}catch(e){}
-  }
-  try{ await loadPeopleSheet(); }
-  catch(e){ try{localStorage.removeItem('store')}catch(_){}; throw e; }
-  $('dataLoc').textContent='';
-  $('dataLoc').append('Google 雲端硬碟「名片App」資料夾：名片圖片與 ', el('a',{href:'https://docs.google.com/spreadsheets/d/'+store.sheet,target:'_blank',rel:'noopener',textContent:'「名片會面資料庫」試算表'}),'。');
-}
-async function createSheet(){
-  const names = Object.keys(SHEETS);
-  const r = await gfetch('https://sheets.googleapis.com/v4/spreadsheets',{method:'POST',json:{
-    properties:{title:SHEET_NAME,locale:'zh_TW',timeZone:'Asia/Taipei'},
-    sheets:names.map(t=>({properties:{title:t,gridProperties:{frozenRowCount:1}}}))}});
-  await gfetch(`https://sheets.googleapis.com/v4/spreadsheets/${r.spreadsheetId}/values:batchUpdate`,{method:'POST',json:{
-    valueInputOption:'RAW', data:names.map(t=>({range:`'${t}'!A1`,values:[SHEETS[t]]}))}});
-  await gfetch(`https://www.googleapis.com/drive/v3/files/${r.spreadsheetId}?addParents=${store.root}&fields=id`,{method:'PATCH',json:{}});
-  return r.spreadsheetId;
-}
-async function loadPeopleSheet(){
-  const r = await gfetch(`https://sheets.googleapis.com/v4/spreadsheets/${store.sheet}/values:batchGet?ranges=${encodeURIComponent("'人物'!A2:G")}&ranges=${encodeURIComponent("'名片'!A2:M")}`);
-  people = (r.valueRanges[0].values||[]).map(v=>({id:v[0],name:v[1],contact:v[3]}));
-  store.cards = (r.valueRanges[1].values||[]);
-}
-async function appendRows(sheet, rows){
-  await gfetch(`https://sheets.googleapis.com/v4/spreadsheets/${store.sheet}/values/${encodeURIComponent("'"+sheet+"'!A1")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,{method:'POST',json:{values:rows}});
-}
-async function upload(blob, name){
-  const meta = {name, parents:[store.img], mimeType:'image/jpeg'};
-  const fd = new FormData();
-  fd.append('metadata', new Blob([JSON.stringify(meta)],{type:'application/json'}));
-  fd.append('file', blob);
-  const r = await gfetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',body:fd});
-  return r.id;
-}
-
-function renderRecent(){
-  const box=$('recent'); box.textContent='';
-  const rows=(store.cards||[]).slice(-20).reverse();
-  if(!rows.length){ box.append(el('p',{className:'mute',textContent:'還沒有名片。按上面的「拍名片」開始。'})); return; }
-  for(const v of rows) box.append(el('div',{className:'item'},el('div',{},el('b',{textContent:v[2]||'（無姓名）'}),el('span',{className:'mute',textContent:[v[3],v[5]].filter(Boolean).join('・')+(v[12]?'　'+v[12]:'')}))));
-}
-
-/* ---------- 影像處理 ---------- */
-// Claude 4.7 之後模型的高解析度上限：長邊 2576 px、4784 個影像 token（每 28×28 一個）
-function fitSize(w,h,maxEdge=2576,maxTok=4784){
-  const fits=(a,b)=>Math.ceil(a/28)*28<=maxEdge&&Math.ceil(b/28)*28<=maxEdge&&Math.ceil(a/28)*Math.ceil(b/28)<=maxTok;
-  if(fits(w,h)) return [w,h];
-  if(h>w){ const [b,a]=fitSize(h,w,maxEdge,maxTok); return [a,b]; }
-  const asp=w/h; let lo=1,hi=w;
-  while(lo+1<hi){ const m=(lo+hi)>>1; if(fits(m,Math.max(Math.round(m/asp),1))) lo=m; else hi=m; }
-  return [lo,Math.max(Math.round(lo/asp),1)];
-}
-async function loadPhoto(file){
-  const bmp = await createImageBitmap(file,{imageOrientation:'from-image'});
-  const [w,h] = fitSize(bmp.width,bmp.height);
-  const c = el('canvas',{width:w,height:h}); c.getContext('2d').drawImage(bmp,0,0,w,h);
-  const blob = await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));
-  return {bmp, w, h, scale:bmp.width/w, b64:await toB64(blob)};
-}
-const toB64 = blob => new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(String(fr.result).split(',')[1]); fr.onerror=rej; fr.readAsDataURL(blob); });
-async function crop(photo, box){
-  let {x,y,width,height}=box||{};
-  if(!(width>20&&height>20)){ x=0;y=0;width=photo.w;height=photo.h; }
-  const pad=Math.round(Math.max(width,height)*0.03);
-  x=Math.max(0,x-pad); y=Math.max(0,y-pad);
-  width=Math.min(photo.w-x,width+pad*2); height=Math.min(photo.h-y,height+pad*2);
-  const s=photo.scale, sw=width*s, sh=height*s, k=Math.min(1,2000/Math.max(sw,sh));
-  const c=el('canvas',{width:Math.round(sw*k),height:Math.round(sh*k)});
-  c.getContext('2d').drawImage(photo.bmp,x*s,y*s,sw,sh,0,0,c.width,c.height);
-  return new Promise(r=>c.toBlob(r,'image/jpeg',0.9));
-}
-
-/* ---------- AI ---------- */
-async function ai(action, extra){
-  if(!AI_URL) throw new Error('尚未設定 AI 轉送網址');
-  if(!token) throw needLogin();
-  const r = await fetch(AI_URL,{method:'POST',body:JSON.stringify(Object.assign({action,token},extra))});
-  const j = await r.json();
-  if(!j.ok){
-    const m={not_signed_in:'未登入',token_invalid:'登入已過期，請重新登入',not_owner:'這個帳號沒有使用權限',wrong_app:'用戶端 ID 不符',script_not_configured:'Apps Script 指令碼屬性尚未設定完整',api_key_missing:'Apps Script 尚未設定 Claude API 金鑰',ai_refused:'AI 拒絕處理這張照片',ai_truncated:'AI 回應過長被截斷'}[j.error];
-    if(j.error==='token_invalid') throw needLogin();
-    throw new Error(m || ('AI 錯誤：'+j.error));
-  }
-  return j;
-}
-
-async function handleFiles(files){
-  if(!files.length) return;
-  queue=[]; qi=0;
-  try{
-    for(let i=0;i<files.length;i++){
-      status(`辨識中…（照片 ${i+1}/${files.length}）`);
-      const photo = await loadPhoto(files[i]);
-      const r = await ai('scanCard',{image:{mediaType:'image/jpeg',data:photo.b64}});
-      const cards = (r.result.cards||[]).filter(c=>c.side!=='back' || r.result.cards.length===1);
-      if(!cards.length){ status(`照片 ${i+1} 找不到名片`,2500); continue; }
-      for(const c of cards) queue.push({data:c, front:await crop(photo,c.box), back:null, raw:[c], model:r.result.model});
-    }
-  }catch(e){ status(e.message,4000); if(!queue.length) return; }
-  hideStatus();
-  if(queue.length){ show('review'); openCard(); }
-}
-$('inCam').onchange = e => { handleFiles([...e.target.files]); e.target.value=''; };
-$('inLib').onchange = e => { handleFiles([...e.target.files]); e.target.value=''; };
-
-async function handleBack(file){
-  if(!file||!cur) return;
-  try{
-    status('辨識反面中…');
-    const photo = await loadPhoto(file);
-    const r = await ai('scanCard',{mode:'back',image:{mediaType:'image/jpeg',data:photo.b64}});
-    const b = r.result.cards?.[0];
-    cur.back = await crop(photo, b?.box);
-    if(b){ cur.raw.push(b); collect(); mergeInto(cur.data,b); fillForm(); }
-    renderShots(); status('已加入反面',1800);
-  }catch(e){ status(e.message,4000); }
-}
-$('inBackCam').onchange = e => { handleBack(e.target.files[0]); e.target.value=''; };
-$('inBackLib').onchange = e => { handleBack(e.target.files[0]); e.target.value=''; };
-
-function mergeInto(a,b){
-  for(const k of ['name','name_en','company','department','title','address','website']) if(!a[k] && b[k]) a[k]=b[k];
-  if(b.other) a.other = [a.other,b.other].filter(Boolean).join('\n');
-  const pn = new Set((a.phones||[]).map(p=>digits(p.number)));
-  for(const p of b.phones||[]) if(!pn.has(digits(p.number))) a.phones.push(p);
-  const em = new Set((a.emails||[]).map(x=>x.toLowerCase()));
-  for(const x of b.emails||[]) if(!em.has(x.toLowerCase())) a.emails.push(x);
-}
-
-/* ---------- 確認畫面 ---------- */
-const urls=[];
-function renderShots(){
-  urls.splice(0).forEach(u=>URL.revokeObjectURL(u));
-  const box=$('shots'); box.textContent=''; box.className='shots'+(cur.back?'':' one');
-  for(const b of [cur.front,cur.back]) if(b){ const u=URL.createObjectURL(b); urls.push(u); box.append(el('img',{className:'shot',src:u,alt:'名片'})); }
-}
-function openCard(){
-  cur = queue[qi]; cur.tags = cur.tags || new Set(); cur.match = cur.match===undefined ? null : cur.match;
-  $('qProg').textContent = queue.length>1 ? `${qi+1} / ${queue.length}` : '';
-  renderShots(); fillForm();
-}
-function multiRow(box, kind, v){
-  const row = el('div',{className:'multi'+(kind==='email'?' one':'')});
-  if(kind==='phone'){
-    const s=el('select'); for(const [k,t] of Object.entries(PHONE_LABEL)) s.append(el('option',{value:k,textContent:t,selected:k===(v.label||'mobile')}));
-    row.append(s, el('input',{type:'tel',value:v.number||''}));
-  } else row.append(el('input',{type:'email',value:v||''}));
-  const x=el('button',{type:'button',textContent:'✕',ariaLabel:'刪除'}); x.onclick=()=>row.remove(); row.append(x);
-  box.append(row);
-}
-function fillForm(){
-  const d=cur.data;
-  $('fName').value=d.name||''; $('fNameEn').value=d.name_en||''; $('fCompany').value=d.company||'';
-  $('fDept').value=d.department||''; $('fTitle').value=d.title||''; $('fAddr').value=d.address||'';
-  $('fWeb').value=d.website||''; $('fNote').value=d.other||'';
-  $('fPhones').textContent=''; (d.phones||[]).forEach(p=>multiRow($('fPhones'),'phone',p));
-  $('fEmails').textContent=''; (d.emails||[]).forEach(x=>multiRow($('fEmails'),'email',x));
-  renderTags(); renderDups();
-}
-function collect(){
-  const d=cur.data;
-  d.name=$('fName').value.trim(); d.name_en=$('fNameEn').value.trim(); d.company=$('fCompany').value.trim();
-  d.department=$('fDept').value.trim(); d.title=$('fTitle').value.trim(); d.address=$('fAddr').value.trim();
-  d.website=$('fWeb').value.trim(); d.other=$('fNote').value.trim();
-  d.phones=[...$('fPhones').children].map(r=>({label:r.children[0].value,number:r.children[1].value.trim()})).filter(p=>p.number);
-  d.emails=[...$('fEmails').children].map(r=>r.children[0].value.trim()).filter(Boolean);
-  return d;
-}
-$('addPhone').onclick=()=>multiRow($('fPhones'),'phone',{});
-$('addEmail').onclick=()=>multiRow($('fEmails'),'email','');
-for(const id of ['fName']) $(id).addEventListener('change',()=>{ collect(); renderDups(); });
-
-function renderTags(){
-  const box=$('fTags'); box.textContent='';
-  for(const g of groups){
-    const b=el('button',{type:'button',className:'tag',textContent:g.name});
-    b.setAttribute('aria-pressed',cur.tags.has(g.id));
-    b.onclick=()=>{ cur.tags.has(g.id)?cur.tags.delete(g.id):cur.tags.add(g.id); b.setAttribute('aria-pressed',cur.tags.has(g.id)); };
-    box.append(b);
-  }
-}
-$('btnNewTag').onclick = async () => {
-  const name=$('newTag').value.trim(); if(!name) return;
-  const ex=groups.find(g=>g.name===name);
-  if(ex){ cur.tags.add(ex.id); renderTags(); $('newTag').value=''; return; }
-  try{
-    const r=await gfetch(PEOPLE+'contactGroups',{method:'POST',json:{contactGroup:{name}}});
-    groups.push({id:r.resourceName,name,n:0}); groups.sort((a,b)=>a.name.localeCompare(b.name,'zh-Hant'));
-    cur.tags.add(r.resourceName); renderTags(); $('newTag').value=''; status('已在 Google 聯絡人建立標籤「'+name+'」',2000);
-  }catch(e){ status(e.message,4000); }
-};
-
-/* ---------- 重複比對 ---------- */
-const digits = s => { let d=String(s||'').replace(/#.*$/,'').replace(/\D/g,''); if(d.startsWith('886')) d='0'+d.slice(3); return d; };
-const normName = s => String(s||'').replace(/\s+/g,'').toLowerCase();
-function findDups(d){
-  const ph=new Set((d.phones||[]).map(p=>digits(p.number)).filter(x=>x.length>=8));
-  const em=new Set((d.emails||[]).map(x=>x.toLowerCase()));
-  const nm=normName(d.name), ne=normName(d.name_en);
-  const out=[];
-  for(const c of contacts){
-    let score=0, why=[];
-    if((c.phoneNumbers||[]).some(p=>ph.has(digits(p.value)))){ score+=3; why.push('電話相同'); }
-    if((c.emailAddresses||[]).some(e=>em.has(String(e.value).toLowerCase()))){ score+=3; why.push('Email 相同'); }
-    const cn=(c.names||[]).map(n=>normName(n.displayName));
-    if(nm && cn.includes(nm)){ score+=2; why.push('姓名相同'); } else if(ne && cn.includes(ne)){ score+=1; why.push('英文名相同'); }
-    if(score) out.push({c,score,why});
-  }
-  return out.sort((a,b)=>b.score-a.score).slice(0,3);
-}
-function renderDups(){
-  const box=$('dupBox'); box.textContent='';
-  cur.dups=findDups(cur.data);
-  if(!cur.dups.length){ cur.match=null; return; }
-  if(cur.match===null || !cur.dups.some(x=>x.c.resourceName===cur.match)) cur.match = cur.dups[0].score>=3 ? cur.dups[0].c.resourceName : 'new';
-  const wrap=el('div',{className:'dup'},el('b',{textContent:'聯絡人裡可能已有這個人'}));
-  const opt=(val,title,sub)=>{ const r=el('input',{type:'radio',name:'dup',value:val,checked:cur.match===val}); r.onchange=()=>cur.match=val; wrap.append(el('label',{},r,el('span',{},el('b',{textContent:title}),el('span',{className:'mute',textContent:sub})))); };
-  for(const {c,why} of cur.dups){
-    const o=c.organizations?.[0]||{};
-    opt(c.resourceName,'合併到：'+(c.names?.[0]?.displayName||'（無姓名）'),' '+[o.name,o.title].filter(Boolean).join('・')+'（'+why.join('、')+'）');
-  }
-  opt('new','新增為另一個人','');
-  box.append(wrap);
-}
-
-/* ---------- 存檔 ---------- */
-let saving=false;
-$('btnSave').onclick = async () => {
-  if(saving) return;
-  const d=collect();
-  if(!d.name && !d.name_en && !d.company){ status('至少要有姓名或單位',2500); return; }
-  saving=true; $('btnSave').disabled=true;
-  try{
-    const who=d.name||d.name_en||d.company, day=today();
-    if(!cur.frontId){ status('上傳名片圖…'); cur.frontId=await upload(cur.front,`${day}_${who}_正面.jpg`); }
-    if(cur.back && !cur.backId){ cur.backId=await upload(cur.back,`${day}_${who}_反面.jpg`); }
-    status('寫入 Google 聯絡人…');
-    if(!cur.contactId) cur.contactId = (cur.match && cur.match!=='new') ? await updateContact(cur.match,d) : await createContact(d);
-    for(const g of cur.tags) if(!cur.tagDone?.has(g)){
-      await gfetch(PEOPLE+g+'/members:modify',{method:'POST',json:{resourceNamesToAdd:[cur.contactId]}});
-      (cur.tagDone=cur.tagDone||new Set()).add(g);
-    }
-    status('寫入資料表…');
-    const tagNames=[...cur.tags].map(id=>groups.find(g=>g.id===id)?.name).filter(Boolean).join('、');
-    let person=people.find(p=>p.contact===cur.contactId);
-    if(!person){
-      person={id:uid('P'),name:d.name||d.name_en,contact:cur.contactId};
-      await appendRows('人物',[[person.id,d.name,d.name_en,cur.contactId,tagNames,'',nowStr()]]);
-      people.push(person);
-    }
-    const row=[uid('C'),person.id,d.name,d.company,d.department,d.title,
-      d.phones.map(p=>PHONE_LABEL[p.label]+' '+p.number).join('\n'),d.emails.join('\n'),d.address,d.website,
-      cur.frontId,cur.backId||'',day,JSON.stringify({model:cur.model,ai:cur.raw})];
-    await appendRows('名片',[row]); (store.cards=store.cards||[]).push(row);
-    status('已存檔：'+who,1800);
-    next();
-  }catch(e){ status(e.message,5000); }
-  finally{ saving=false; $('btnSave').disabled=false; }
-};
-$('btnSkip').onclick = () => next();
-function next(){
-  qi++;
-  if(qi<queue.length) openCard();
-  else{ queue=[]; cur=null; show('home'); renderRecent(); }
-}
-
-function personBody(d){
-  const b={
-    names:[{unstructuredName:d.name||d.name_en}],
-    organizations:(d.company||d.title||d.department)?[{name:d.company,department:d.department,title:d.title,type:'work'}]:[],
-    phoneNumbers:d.phones.map(p=>({value:p.number,type:p.label==='fax'?'workFax':p.label})),
-    emailAddresses:d.emails.map(v=>({value:v,type:'work'})),
-    addresses:d.address?[{formattedValue:d.address,type:'work'}]:[],
-    urls:d.website?[{value:d.website,type:'work'}]:[]
-  };
-  if(d.name && d.name_en) b.nicknames=[{value:d.name_en}];
-  return b;
-}
-async function createContact(d){
-  const b=personBody(d);
-  b.biographies=[{value:`由名片 App 建立 ${today()}`+(d.other?'\n'+d.other:''),contentType:'TEXT_PLAIN'}];
-  const r=await gfetch(PEOPLE+'people:createContact?personFields=names',{method:'POST',json:b});
-  contacts.push(Object.assign(r,{phoneNumbers:b.phoneNumbers,emailAddresses:b.emailAddresses,organizations:b.organizations}));
-  return r.resourceName;
-}
-// 只補上新的電話、Email、地址、網址；單位職稱換成最新名片；姓名與備註不動
-async function updateContact(rn,d){
-  const fields='phoneNumbers,emailAddresses,organizations,addresses,urls';
-  const p=await gfetch(PEOPLE+rn+'?personFields='+fields);
-  const n=personBody(d);
-  const have=(arr,key,norm)=>new Set((arr||[]).map(x=>norm(x[key])));
-  const ph=have(p.phoneNumbers,'value',digits), em=have(p.emailAddresses,'value',x=>String(x).toLowerCase());
-  const ad=have(p.addresses,'formattedValue',normName), ur=have(p.urls,'value',x=>String(x).toLowerCase());
-  const body={etag:p.etag,
-    phoneNumbers:[...(p.phoneNumbers||[]),...n.phoneNumbers.filter(x=>!ph.has(digits(x.value)))],
-    emailAddresses:[...(p.emailAddresses||[]),...n.emailAddresses.filter(x=>!em.has(x.value.toLowerCase()))],
-    addresses:[...(p.addresses||[]),...n.addresses.filter(x=>!ad.has(normName(x.formattedValue)))],
-    urls:[...(p.urls||[]),...n.urls.filter(x=>!ur.has(x.value.toLowerCase()))],
-    organizations:n.organizations.length?[...n.organizations,...(p.organizations||[]).filter(o=>o.name!==d.company)]:(p.organizations||[])
-  };
-  await gfetch(PEOPLE+rn+':updateContact?updatePersonFields='+fields,{method:'PATCH',json:body});
-  return rn;
-}
-
-/* ---------- 設定 ---------- */
-$('btnSettings').onclick=()=>show('settings');
-$('btnBack').onclick=()=>show('home');
-$('btnOut').onclick=()=>{ if(token&&window.google) google.accounts.oauth2.revoke(token,()=>{}); token=null; try{sessionStorage.removeItem('tk')}catch(e){}; show('signin'); };
-$('btnPing').onclick=async()=>{
-  $('aiState').textContent='測試中…';
-  try{ const r=await ai('ping',{}); $('aiState').className='okc'; $('aiState').textContent=`連線正常：${r.email}，模型 ${r.model}，金鑰${r.keySet?'已設定':'尚未設定'}`; }
-  catch(e){ $('aiState').className='err'; $('aiState').textContent=e.message; }
-};
-
-/* ---------- 開始 ---------- */
-$('origin').textContent=location.origin;
-if(!CLIENT_ID) show('setup');
-else{
-  token=loadToken();
-  const s=el('script',{src:'https://accounts.google.com/gsi/client',async:true}); s.onload=initGis;
-  s.onerror=()=>{ $('err').textContent='無法載入 Google 登入，請確認網路。'; };
-  document.head.append(s);
-  if(token) start(); else show('signin');
-}
-if('serviceWorker' in navigator) addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
-}
-</script>
+<script src="app.js"></script>
 </body>
 </html>

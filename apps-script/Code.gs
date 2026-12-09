@@ -29,6 +29,9 @@ function doPost(e) {
     if (body.action === 'scanCard') {
       return json_({ ok: true, result: scanCard_(body.image, body.mode) });
     }
+    if (body.action === 'summarize') {
+      return json_({ ok: true, result: summarize_(body.text, body.context) });
+    }
     return json_({ ok: false, error: 'unknown_action' });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
@@ -74,7 +77,7 @@ const CARD_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['box', 'side', 'name', 'name_en', 'company', 'department', 'title',
+        required: ['box', 'rotation', 'side', 'name', 'name_en', 'company', 'department', 'title',
           'phones', 'emails', 'address', 'website', 'other'],
         properties: {
           box: {
@@ -83,6 +86,7 @@ const CARD_SCHEMA = {
             properties: { x: { type: 'integer' }, y: { type: 'integer' },
               width: { type: 'integer' }, height: { type: 'integer' } }
           },
+          rotation: { type: 'string', enum: ['0', '90', '180', '270'] },
           side: { type: 'string', enum: ['front', 'back', 'unknown'] },
           name: { type: 'string' },
           name_en: { type: 'string' },
@@ -112,6 +116,8 @@ const CARD_PROMPT = [
   '這張照片裡有一張或多張名片（多數為台灣的中文名片，可能中英混排、直式或橫式）。',
   '請找出照片中每一張完整可辨識的名片，逐張讀出欄位：',
   '- box：該張名片在照片中的位置，以照片左上角為原點的像素座標（x, y, width, height），框住整張名片。',
+  '- rotation：把這張名片裁切下來後，要順時針轉幾度（0、90、180、270），名片上的文字才會字頭朝上、可以正常閱讀。',
+  '  直式中文名片的文字由上往下排，字頭朝上即為正確方向。',
   '- side：front 為有姓名的主要面，back 為反面（常見英文版或公司介紹），無法判斷填 unknown。',
   '- name：中文姓名（不含職稱）；name_en：英文姓名。',
   '- company：單位或公司全名；department：部門、科室；title：職稱，多個職稱用「、」分隔。',
@@ -146,6 +152,36 @@ function scanCard_(image, mode) {
   parsed.usage = data.usage;
   parsed.model = data.model;
   return parsed;
+}
+
+/* ---------- 會面內容整理重點 ---------- */
+
+function summarize_(text, context) {
+  if (!text || !String(text).trim()) throw new Error('no_text');
+  const prompt = [
+    '以下是一次會面後，使用者用手機語音輸入記下的談話內容，可能有錯字、同音字或口語贅詞。',
+    context ? '會面資訊：' + context : '',
+    '請整理成重點，規則：',
+    '- 繁體中文，條列 3～8 點，每點一句話，用「・」開頭。',
+    '- 保留人名、單位、數字、金額、日期與地點；明顯的語音辨識錯字可依上下文修正。',
+    '- 對方承諾或需要後續處理的事，另起一行「待辦：」條列。',
+    '- 不要加入原文沒有的推測。只輸出重點本身。',
+    '',
+    '談話內容：',
+    String(text)
+  ].filter(function (x) { return x !== ''; }).join('\n');
+  const data = callClaude_({
+    model: model_(),
+    max_tokens: 4000,
+    output_config: { effort: 'low' },
+    messages: [{ role: 'user', content: prompt }]
+  });
+  if (data.stop_reason === 'refusal') throw new Error('ai_refused');
+  return {
+    text: (data.content || []).filter(function (b) { return b.type === 'text'; })
+      .map(function (b) { return b.text; }).join('').trim(),
+    usage: data.usage
+  };
 }
 
 function callClaude_(req) {
