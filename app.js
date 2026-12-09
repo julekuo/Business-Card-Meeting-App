@@ -1,9 +1,10 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const APP_DATE = '2026-12-09';
 const CHANGES = [
+  'v2.3.0（2026-12-09）：會面可標記「相關事項」（專案、案件、活動），事項頁列出所有相關會面；可直接在會面表單建立新事項',
   'v2.2.0（2026-12-09）：單位／學校／專案事件等群組，人物可加入並註明角色；群組頁列出成員與相關會面；依任職單位建議成員',
   'v2.1.0（2026-12-09）：人物與會面可編輯、補充檔案照片；AI 依附件整理人事時地物；手機端資料快取與定時同步；圖片快取；相關人物；版本資訊',
   'v2.0.0（2026-12-08）：手機暫存、背景辨識與上傳、名片轉向、原始照片、會面紀錄、查詢、人物時間軸',
@@ -28,10 +29,11 @@ const SHEETS = {
   '關係': ['ID', '人物ID_A', '人物ID_B', '關係', '備註', '建立時間'],
   '團體': ['ID', '名稱', '類型', '備註', '建立時間', '更新時間'],
   '團體成員': ['ID', '團體ID', '人物ID', '角色', '備註', '建立時間'],
+  '會面事項': ['會面ID', '團體ID'],
   '標籤': ['名稱', 'Google聯絡人群組ID']
 };
-const SKEY = { '人物': 'people', '名片': 'cards', '會面': 'meets', '會面參與者': 'parts', '附件': 'atts', '關係': 'rels', '團體': 'orgs', '團體成員': 'mems' };
-const LOAD = ['人物', '名片', '會面', '會面參與者', '附件', '關係', '團體', '團體成員'];
+const SKEY = { '人物': 'people', '名片': 'cards', '會面': 'meets', '會面參與者': 'parts', '附件': 'atts', '關係': 'rels', '團體': 'orgs', '團體成員': 'mems', '會面事項': 'mlinks' };
+const LOAD = ['人物', '名片', '會面', '會面參與者', '附件', '關係', '團體', '團體成員', '會面事項'];
 const PHONE_LABEL = { mobile: '手機', work: '公司', fax: '傳真', home: '住家', other: '其他' };
 // 關係是「B 是 A 的 ○○」；從 B 的頁面看要換成相反的稱呼
 const REL_TYPES = ['認識', '同事', '朋友', '合作夥伴', '上司', '部屬', '介紹人', '經他介紹', '親屬', '其他'];
@@ -176,7 +178,7 @@ for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(
 $('btnBackTop').onclick = () => { if (view === 'review') { cur = null; show('cards'); } else if (hist.length) { const [k, id] = hist.pop(); if (k === 'p') openPerson(id, null, 'back'); else openGroup(id, 'back'); } else show(backTo); };
 
 /* ================= 資料：本機快取 + 雲端同步 ================= */
-function emptyD() { return { people: [], cards: [], meets: [], parts: [], atts: [], rels: [], orgs: [], mems: [] }; }
+function emptyD() { return { people: [], cards: [], meets: [], parts: [], atts: [], rels: [], orgs: [], mems: [], mlinks: [] }; }
 const store = {};
 let me = {}, groups = [], contacts = [];
 let D = emptyD();
@@ -394,7 +396,7 @@ const fileLink = (id, text, kind) => {
 };
 
 /* ================= 人物索引 ================= */
-let ents = new Map(), pidKey = new Map(), orgs = new Map();
+let ents = new Map(), pidKey = new Map(), orgs = new Map(), mOrgs = new Map();
 function buildIndex() {
   ents = new Map(); pidKey = new Map();
   const ent = (key, name) => { if (!ents.has(key)) ents.set(key, { key, name: name || '', contact: null, pids: [], rows: [], cards: [], meets: [], files: [], rels: [], orgs: [], tags: new Set(), en: '' }); return ents.get(key); };
@@ -417,7 +419,9 @@ function buildIndex() {
     if (a && b) { a.rels.push({ id: r[0], other: b.key, type: r[3], note: r[4] }); b.rels.push({ id: r[0], other: a.key, type: REL_INV[r[3]] || r[3], note: r[4] }); }
   }
   orgs = new Map();
-  for (const g of D.orgs) orgs.set(g[0], { id: g[0], name: g[1] || '', type: g[2] || '其他', note: g[3] || '', row: g, mems: [] });
+  for (const g of D.orgs) orgs.set(g[0], { id: g[0], name: g[1] || '', type: g[2] || '其他', note: g[3] || '', row: g, mems: [], meets: [] });
+  mOrgs = new Map();
+  for (const [mid, gid] of D.mlinks) { const g = orgs.get(gid), m = mById.get(mid); if (g && m) { if (!g.meets.includes(m)) g.meets.push(m); if (!mOrgs.has(mid)) mOrgs.set(mid, []); if (!mOrgs.get(mid).includes(gid)) mOrgs.get(mid).push(gid); } }
   for (const m of D.mems) {
     const g = orgs.get(m[1]), k = pidKey.get(m[2]), e = ents.get(k);
     if (g && e && !e.orgs.some(o => o.gid === g.id)) { g.mems.push({ id: m[0], key: k, role: m[3] || '', note: m[4] || '' }); e.orgs.push({ id: m[0], gid: g.id, role: m[3] || '' }); }
@@ -433,6 +437,7 @@ function buildIndex() {
     e.phones = [...(e.contact?.phoneNumbers || []).map(p => digits(p.value)), ...e.cards.flatMap(c => String(c[6] || '').split('\n').map(digits))].filter(Boolean);
   }
 }
+const meetOrgNames = mid => (mOrgs.get(mid) || []).map(id => orgs.get(id)?.name).filter(Boolean);
 const partNames = mid => D.parts.filter(p => p[0] === mid).map(p => ents.get(pidKey.get(p[1]))?.name || '').filter(Boolean);
 const tagNamesOf = ids => [...ids].map(id => groups.find(g => g.id === id)?.name).filter(Boolean).join('、');
 // 每個人在試算表「人物」裡要有一列，關係、檔案、會面才能對上；沒有就先在手機上建立
@@ -1050,14 +1055,15 @@ function openGroup(gid, mode) {
   const g = orgs.get(gid); if (!g) return;
   if (mode !== true) { if (mode !== 'back') pushHere('g', gid); gEditing = false; $('gEdit').classList.add('hide'); $('gHead').classList.remove('hide'); }
   curGroup = gid;
+  if (view !== 'group') show('group');
   const h = $('gHead'); h.textContent = '';
-  h.append(el('h2', { style: 'font-size:22px;margin:0', textContent: g.name }), el('div', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人` }));
+  h.append(el('h2', { style: 'font-size:22px;margin:0', textContent: g.name }), el('div', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人・${g.meets.length} 次相關會面` }));
   if (g.note) h.append(el('div', { className: 'pre note', textContent: g.note }));
   const r = el('div', { className: 'row' });
   const eb = el('button', { type: 'button', className: 'ghost', textContent: '編輯' });
   eb.onclick = () => { gEditing = true; $('gName').value = g.name; $('gType').value = g.type; $('gNote').value = g.note; $('gEdit').classList.remove('hide'); $('gHead').classList.add('hide'); };
   const nb = el('button', { type: 'button', textContent: '與成員新增會面' });
-  nb.onclick = async () => { await useDraft('meet-draft'); for (const m of orgs.get(gid).mems) addPart(ents.get(m.key)); if (!mDraft.m.topic && g.type === '專案／事件') mDraft.m.topic = g.name; await DB.put('items', mDraft); renderDraft(); show('meet'); };
+  nb.onclick = async () => { await useDraft('meet-draft'); for (const m of orgs.get(gid).mems) addPart(ents.get(m.key)); addMOrg({ gid, name: g.name }); if (!mDraft.m.topic && g.type === '專案／事件') mDraft.m.topic = g.name; await DB.put('items', mDraft); renderDraft(); show('meet'); };
   r.append(eb, nb); h.append(r);
 
   const box = $('gMembers'); box.textContent = '';
@@ -1082,11 +1088,25 @@ function openGroup(gid, mode) {
       sb.append(t);
     }
   }
+  {
+    const have = new Set(g.mems.map(m => m.key)), cnt = new Map();
+    for (const m of g.meets) for (const p of D.parts) if (p[0] === m[0]) { const k = pidKey.get(p[1]); if (k && !have.has(k)) cnt.set(k, (cnt.get(k) || 0) + 1); }
+    if (cnt.size) {
+      sb.append(el('div', { className: 'f', textContent: '出席過相關會面、但還不是成員（點選加入）' }));
+      const t = el('div', { className: 'tags', style: 'margin-top:6px' });
+      for (const [k, n] of [...cnt].sort((a, b) => b[1] - a[1]).slice(0, 20)) { const e = ents.get(k); if (!e) continue; const b = el('button', { type: 'button', className: 'tag', textContent: '＋ ' + e.name }, el('i', { textContent: n + ' 次' })); b.onclick = () => joinOrg(k, g.id, ''); t.append(b); }
+      sb.append(t);
+    }
+  }
   const ml = $('gMeets'); ml.textContent = '';
+  const linked = [...g.meets].sort((a, b) => String(b[1]).localeCompare(String(a[1])));
+  for (const m of linked) ml.append(meetEl(m));
+  if (!linked.length) ml.append(el('p', { className: 'mute', textContent: '還沒有標記這個事項的會面。在會面表單的「相關事項」選它即可。' }));
+  const ml2 = $('gMeets2'); ml2.textContent = '';
   const keys = new Set(g.mems.map(m => m.key));
-  const ms = D.meets.filter(m => D.parts.some(p => p[0] === m[0] && keys.has(pidKey.get(p[1])))).sort((a, b) => String(b[1]).localeCompare(String(a[1]))).slice(0, 30);
-  for (const m of ms) ml.append(meetEl(m));
-  if (!ms.length) ml.append(el('p', { className: 'mute', textContent: '成員還沒有會面紀錄。' }));
+  const ms = D.meets.filter(m => !g.meets.includes(m) && D.parts.some(p => p[0] === m[0] && keys.has(pidKey.get(p[1])))).sort((a, b) => String(b[1]).localeCompare(String(a[1]))).slice(0, 30);
+  for (const m of ms) ml2.append(meetEl(m));
+  $('gOther').classList.toggle('hide', !ms.length); $('gOtherN').textContent = ms.length;
   if (view !== 'group') show('group');
 }
 $('gWho').addEventListener('input', () => suggest($('gWho'), $('gSugg'), orgs.get(curGroup)?.mems.map(m => m.key) || [], e => { joinOrg(e.key, curGroup, $('gRole').value.trim()); $('gRole').value = ''; }));
@@ -1109,6 +1129,7 @@ async function openPerson(key, from, keepScroll) {
   const e = ents.get(key); if (!e) return;
   if (keepScroll !== true) { if (!keepScroll) pushHere('p', key); pEditing = false; $('pEdit').classList.add('hide'); $('pHead').classList.remove('hide'); }
   curPerson = key;
+  if (view !== 'person') show('person');
   const h = $('pHead'); h.textContent = '';
   const lc = e.cards[e.cards.length - 1];
   const top = el('div', { className: 'phead' });
@@ -1168,7 +1189,7 @@ async function openPerson(key, from, keepScroll) {
 /* ================= 會面 ================= */
 let mDraft = null;
 const NEW_ID = 'meet-draft', EDIT_ID = 'meet-edit';
-const blankDraft = () => ({ id: NEW_ID, kind: 'draft', status: 'draft', m: { date: today(), time: nowHM(), dur: '60', place: '', topic: '', content: '', summary: '', parts: [], cal: true }, files: [] });
+const blankDraft = () => ({ id: NEW_ID, kind: 'draft', status: 'draft', m: { date: today(), time: nowHM(), dur: '60', place: '', topic: '', content: '', summary: '', parts: [], orgs: [], cal: true }, files: [] });
 async function useDraft(id) {
   mDraft = (await DB.get('items', id)) || (id === NEW_ID ? blankDraft() : null);
   if (!mDraft) mDraft = blankDraft();
@@ -1182,7 +1203,8 @@ function renderDraft() {
   $('btnMeetSave').textContent = edit ? '儲存修改' : '存檔';
   $('mDate').value = m.date; $('mTime').value = m.time; $('mDur').value = m.dur; $('mPlace').value = m.place; $('mTopic').value = m.topic;
   $('mContent').value = m.content; $('mSummary').value = m.summary; $('mCal').checked = m.cal; $('sumState').textContent = '';
-  renderParts(); renderFiles();
+  m.orgs = m.orgs || [];
+  renderParts(); renderMOrgs(); renderFiles();
 }
 function collectMeet() {
   const m = mDraft.m;
@@ -1191,7 +1213,7 @@ function collectMeet() {
   m.content = $('mContent').value; m.summary = $('mSummary').value; m.cal = $('mCal').checked;
 }
 let mT;
-$('v-meet').addEventListener('input', e => { if (e.target.id === 'mWho') return; clearTimeout(mT); mT = setTimeout(() => { collectMeet(); DB.put('items', mDraft); }, 500); });
+$('v-meet').addEventListener('input', e => { if (e.target.id === 'mWho' || e.target.id === 'mOrgWho') return; clearTimeout(mT); mT = setTimeout(() => { collectMeet(); DB.put('items', mDraft); }, 500); });
 $('mCal').onchange = () => { collectMeet(); DB.put('items', mDraft); };
 
 function renderParts() {
@@ -1209,6 +1231,22 @@ function addPart(e) {
 }
 $('mWho').addEventListener('input', () => suggest($('mWho'), $('mSugg'), mDraft.m.parts.map(p => p.key), addPart));
 
+function renderMOrgs() {
+  const box = $('mOrgs'); box.textContent = '';
+  for (const o of mDraft.m.orgs || []) {
+    const x = el('button', { type: 'button', textContent: '✕', ariaLabel: '移除' + o.name });
+    x.onclick = () => { mDraft.m.orgs = mDraft.m.orgs.filter(q => q.gid !== o.gid); DB.put('items', mDraft); renderMOrgs(); };
+    box.append(el('span', { className: 'chip acc' }, o.name, x));
+  }
+}
+function addMOrg(o) {
+  mDraft.m.orgs = mDraft.m.orgs || [];
+  if (!mDraft.m.orgs.some(q => q.gid === o.gid)) mDraft.m.orgs.push(o);
+  DB.put('items', mDraft); renderMOrgs();
+}
+$('mOrgWho').addEventListener('input', () => orgSuggest($('mOrgWho'), $('mOrgSugg'),
+  g => addMOrg({ gid: g.id, name: g.name }),
+  name => { const n = newOrg(name, '專案／事件'); addMOrg({ gid: n.id, name: n.op.rows[0][1], row: n.op.rows[0] }); }));
 function renderFiles() {
   const box = $('mFiles'); box.textContent = '';
   for (const a of mDraft.oldAtts || []) {
@@ -1255,7 +1293,7 @@ $('btnSum').onclick = async () => {
   try {
     const { files, skipped } = await aiFiles();
     $('sumState').textContent = '整理中…' + (files.length ? `（含 ${files.length} 個附件）` : '');
-    const ctx = [mDraft.m.date, mDraft.m.place, mDraft.m.topic, mDraft.m.parts.map(p => { const e = ents.get(p.key); return p.name + (e?.org ? '（' + e.org + '）' : ''); }).join('、')].filter(Boolean).join('；');
+    const ctx = [mDraft.m.date, mDraft.m.place, mDraft.m.topic, (mDraft.m.orgs || []).length ? '相關事項：' + mDraft.m.orgs.map(o => o.name).join('、') : '', mDraft.m.parts.map(p => { const e = ents.get(p.key); return p.name + (e?.org ? '（' + e.org + '）' : ''); }).join('、')].filter(Boolean).join('；');
     const r = await ai('summarize', { text: mDraft.m.content, context: ctx, files });
     $('mSummary').value = r.text; collectMeet(); await DB.put('items', mDraft);
     $('sumState').textContent = '完成，可以再修改' + (skipped ? `（${skipped} 個附件格式不支援或太大，未讀取）` : '');
@@ -1267,7 +1305,7 @@ function editMeeting(m) {
   const parts = D.parts.filter(p => p[0] === m[0]).map(p => { const k = pidKey.get(p[1]); const e = ents.get(k); return { key: k || ('P:' + p[1]), name: e?.name || '', contact: e?.contact?.resourceName || '', pid: p[1] }; });
   const [date, time] = String(m[1] || '').split(' ');
   mDraft = { id: EDIT_ID, kind: 'draft', status: 'draft', editId: m[0],
-    m: { date: date || today(), time: time || '09:00', dur: String(m[7] || '60'), place: m[2] || '', topic: m[3] || '', content: m[4] || '', summary: m[5] || '', parts, cal: !!m[6] },
+    m: { date: date || today(), time: time || '09:00', dur: String(m[7] || '60'), place: m[2] || '', topic: m[3] || '', content: m[4] || '', summary: m[5] || '', parts, orgs: (mOrgs.get(m[0]) || []).map(gid => ({ gid, name: orgs.get(gid)?.name || '' })), cal: !!m[6] },
     files: [], oldAtts: D.atts.filter(a => a[1] === m[0]), removeAtts: [] };
   DB.put('items', mDraft);
   try { localStorage.setItem('activeDraft', EDIT_ID); } catch (e) {}
@@ -1285,6 +1323,11 @@ $('btnMeetSave').onclick = async () => {
   const ops = [...takePeopleOps(), { s: '會面', t: edit ? 'upsert' : 'append', ...(edit ? { row } : { rows: [row] }) },
     edit ? { s: '會面參與者', t: 'replaceWhere', col: 0, val: mid, rows: pids.map(p => [mid, p]) } : (pids.length ? { s: '會面參與者', t: 'append', rows: pids.map(p => [mid, p]) } : null),
     ...(mDraft.removeAtts || []).map(id => ({ s: '附件', t: 'deleteWhere', val: id }))].filter(Boolean);
+  const mo = m.orgs || [];
+  const newOrgs = mo.filter(o => o.row && !D.orgs.some(r => r[0] === o.gid)).map(o => o.row);
+  if (newOrgs.length) ops.unshift({ s: '團體', t: 'append', rows: newOrgs });
+  if (edit) ops.push({ s: '會面事項', t: 'replaceWhere', col: 0, val: mid, rows: mo.map(o => [mid, o.gid]) });
+  else if (mo.length) ops.push({ s: '會面事項', t: 'append', rows: mo.map(o => [mid, o.gid]) });
   const files = mDraft.files;
   await DB.del('items', mDraft.id);
   await queue({ kind: 'meeting', mid, edit, m: JSON.parse(JSON.stringify(m)), files }, ops);
@@ -1303,7 +1346,7 @@ const calBody = m => {
   const names = m.parts.map(p => p.name).join('、');
   return {
     summary: '會面：' + (m.topic ? m.topic + (names ? '（' + names + '）' : '') : names || '會面'),
-    location: m.place || '', description: [names && '對象：' + names, m.summary || m.content, '（由名片會面紀錄 App 建立）'].filter(Boolean).join('\n\n'),
+    location: m.place || '', description: [(m.orgs || []).length && '相關事項：' + m.orgs.map(o => o.name).join('、'), names && '對象：' + names, m.summary || m.content, '（由名片會面紀錄 App 建立）'].filter(Boolean).join('\n\n'),
     start: { dateTime: iso(start), timeZone: 'Asia/Taipei' }, end: { dateTime: iso(end), timeZone: 'Asia/Taipei' }
   };
 };
@@ -1349,7 +1392,7 @@ function meetEl(m) {
   const atts = D.atts.filter(a => a[1] === m[0]);
   const det = el('details', {},
     el('summary', {}, el('div', { className: 'item', style: 'border:0;padding:0' },
-      el('div', {}, el('b', { textContent: m[3] || names || '會面' }), el('div', { className: 'mute', textContent: [m[3] ? names : '', m[2]].filter(Boolean).join('・') })),
+      el('div', {}, el('b', { textContent: m[3] || names || '會面' }), el('div', { className: 'mute', textContent: [m[3] ? names : '', m[2], ...meetOrgNames(m[0]).map(n => '#' + n)].filter(Boolean).join('・') })),
       el('span', { className: 'when', textContent: m[1] || '' }))));
   const body = el('div', { style: 'padding:8px 0 4px' });
   if (m[5]) body.append(el('div', { className: 'f', textContent: '重點摘要' }), el('div', { className: 'pre', textContent: m[5] }));
@@ -1357,6 +1400,12 @@ function meetEl(m) {
   if (atts.length) {
     body.append(el('div', { className: 'f', textContent: '附件' }));
     for (const a of atts) body.append(el('div', {}, fileLink(a[3], (a[2] || '檔案') + '：' + (a[5] || a[3]), a[2])));
+  }
+  const mg = mOrgs.get(m[0]) || [];
+  if (mg.length) {
+    const t = el('div', { className: 'tags', style: 'margin-top:8px' });
+    for (const gid of mg) { const g = orgs.get(gid); if (!g || (view === 'group' && gid === curGroup)) continue; const b = el('button', { type: 'button', className: 'tag', textContent: '# ' + g.name }); b.onclick = () => openGroup(gid); t.append(b); }
+    if (t.children.length) body.append(el('div', { className: 'f', textContent: '相關事項' }), t);
   }
   const r = el('div', { className: 'row' });
   const eb = el('button', { type: 'button', className: 'small', textContent: '編輯／補充' }); eb.onclick = () => editMeeting(m);
@@ -1412,13 +1461,13 @@ function runSearch() {
   for (const e of ents.values()) {
     if (!e.name) continue;
     if (tag && !e.tags.has(tag)) continue;
-    if (grp && !e.orgs.some(o => o.gid === grp)) continue;
+    if (grp && !e.orgs.some(o => o.gid === grp) && !e.meets.some(m => (mOrgs.get(m[0]) || []).includes(grp))) continue;
     let ms = e.meets;
     if (from || to) { ms = ms.filter(m => { const d = String(m[1]).slice(0, 10); return (!from || d >= from) && (!to || d <= to); }); if (!ms.length) continue; }
     let snip = null, hit = !q;
     if (q) {
       if (e.text.includes(q) || (qd.length >= 4 && e.phones.some(p => p.includes(qd)))) hit = true;
-      const mm = ms.find(m => norm([m[2], m[3], m[4], m[5]].join(' ')).includes(q));
+      const mm = ms.find(m => norm([m[2], m[3], m[4], m[5], ...meetOrgNames(m[0])].join(' ')).includes(q));
       if (mm) { hit = true; const r = raw.toLowerCase(); const src = [mm[5], mm[4], mm[3], mm[2]].find(x => String(x || '').toLowerCase().includes(r)) || mm[5] || mm[4] || mm[3]; snip = el('span', { className: 'snip' }, `${String(mm[1]).slice(0, 10)}：`, hl(src, raw)); }
     }
     if (!hit) continue;

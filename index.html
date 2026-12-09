@@ -50,6 +50,7 @@ button:disabled{opacity:.5}
 .tag[aria-pressed=true]{background:var(--brand);color:#fff;border-color:var(--brand)}
 .tag i{font-style:normal;opacity:.65;margin-left:6px;font-size:12px}
 .chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;background:var(--brand);color:#fff;padding:4px 6px 4px 12px;font-size:14px}
+.chip.acc{background:var(--acc)}
 .chip button{min-height:26px;width:26px;padding:0;border-radius:50%;background:rgba(255,255,255,.2);font-size:13px}
 label.f,.f{display:block;margin-top:10px;font-size:13px;color:var(--mute)}
 input[type=text],input[type=email],input[type=tel],input[type=url],input[type=date],input[type=time],input[type=search],textarea,select{font:inherit;font-size:16px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);margin-top:4px}
@@ -193,6 +194,10 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       <input type="search" id="mWho" placeholder="輸入姓名或單位搜尋聯絡人" autocomplete="off">
       <div class="sugg hide" id="mSugg"></div>
       <p class="mute" style="margin:4px 0 0">新認識的人：先到「名片」拍名片存檔，再回來選。這張表單會自動保留。</p>
+      <div class="f">相關事項（專案、案件、活動…可多選）</div>
+      <div class="tags" id="mOrgs" style="margin-top:6px"></div>
+      <input type="search" id="mOrgWho" placeholder="輸入事項名稱；沒有的話可直接建立" autocomplete="off">
+      <div class="sugg hide" id="mOrgSugg"></div>
       <label class="f">談話內容<textarea id="mContent" style="min-height:140px" placeholder="可以按鍵盤上的麥克風，用說的輸入"></textarea></label>
       <div class="row"><button class="ghost small" type="button" id="btnSum">AI 整理重點</button><span class="mute" id="sumState"></span></div>
       <label class="f">重點摘要<textarea id="mSummary" style="min-height:100px"></textarea></label>
@@ -310,7 +315,9 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       <input type="search" id="gWho" placeholder="輸入姓名或單位搜尋" autocomplete="off">
       <div class="sugg hide" id="gSugg"></div>
     </div>
-    <div class="card"><h2>成員的會面紀錄</h2><div class="list" id="gMeets"></div></div>
+    <div class="card"><h2>相關會面</h2><div class="list" id="gMeets"></div>
+      <details id="gOther" class="hide" style="margin-top:10px"><summary class="mute">成員的其他會面（<span id="gOtherN"></span>）▾</summary><div class="list" id="gMeets2"></div></details>
+    </div>
   </section>
 
   <!-- 設定 -->
