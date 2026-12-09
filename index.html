@@ -226,7 +226,10 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
         <button class="ghost small" type="button" data-range="year">今年</button>
         <button class="link" type="button" id="sClear">清除條件</button>
       </div>
-      <label class="f">標籤<select id="sTag"><option value="">全部</option></select></label>
+      <div class="two">
+        <label class="f">標籤<select id="sTag"><option value="">全部</option></select></label>
+        <label class="f">單位／事項<select id="sGrp"><option value="">全部</option></select></label>
+      </div>
     </div>
     <div class="card">
       <p class="mute" id="sCount" style="margin-top:0"></p>
@@ -268,6 +271,15 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       <div class="sugg hide" id="rSugg"></div>
     </div>
     <div class="card">
+      <h2>單位與事項</h2>
+      <p class="mute" style="margin:0 0 4px">任職單位、學校、一起參與的專案或事件、委員會等。</p>
+      <div class="list" id="pOrgs"></div>
+      <div class="f">加入：先填角色，再搜尋名稱；找不到可直接建立</div>
+      <div class="two"><select id="oType" aria-label="新建時的類型"></select><input type="text" id="oRole" placeholder="角色（例：科長、同學、承辦）" autocomplete="off"></div>
+      <input type="search" id="oWho" placeholder="輸入單位、學校或事項名稱" autocomplete="off">
+      <div class="sugg hide" id="oSugg"></div>
+    </div>
+    <div class="card">
       <h2>檔案與照片</h2>
       <div id="pFileList"></div>
       <div class="row">
@@ -276,6 +288,29 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       </div>
     </div>
     <div class="card"><h2>時間軸</h2><div class="tl" id="pTimeline"></div></div>
+  </section>
+
+  <!-- 單位／事項 -->
+  <section class="hide" id="v-group">
+    <div class="card" id="gHead"></div>
+    <div class="card hide" id="gEdit">
+      <h2>編輯單位／事項</h2>
+      <label class="f">名稱<input type="text" id="gName" autocomplete="off"></label>
+      <label class="f">類型<select id="gType"></select></label>
+      <label class="f">備註（地址、期間、案號…）<textarea id="gNote"></textarea></label>
+      <div class="row" style="margin-top:16px"><button type="button" id="btnGSave" class="grow">儲存</button><button class="ghost" type="button" id="btnGCancel">取消</button></div>
+      <div class="row"><button class="link" type="button" id="btnGDel">刪除這個單位／事項</button></div>
+    </div>
+    <div class="card">
+      <h2>成員</h2>
+      <div class="list" id="gMembers"></div>
+      <div id="gSuggest"></div>
+      <div class="f">加入成員</div>
+      <input type="text" id="gRole" placeholder="角色（選填）" autocomplete="off">
+      <input type="search" id="gWho" placeholder="輸入姓名或單位搜尋" autocomplete="off">
+      <div class="sugg hide" id="gSugg"></div>
+    </div>
+    <div class="card"><h2>成員的會面紀錄</h2><div class="list" id="gMeets"></div></div>
   </section>
 
   <!-- 設定 -->

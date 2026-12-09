@@ -1,9 +1,10 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const APP_DATE = '2026-12-09';
 const CHANGES = [
+  'v2.2.0（2026-12-09）：單位／學校／專案事件等群組，人物可加入並註明角色；群組頁列出成員與相關會面；依任職單位建議成員',
   'v2.1.0（2026-12-09）：人物與會面可編輯、補充檔案照片；AI 依附件整理人事時地物；手機端資料快取與定時同步；圖片快取；相關人物；版本資訊',
   'v2.0.0（2026-12-08）：手機暫存、背景辨識與上傳、名片轉向、原始照片、會面紀錄、查詢、人物時間軸',
   'v1.0.0（2026-12-07）：拍名片、AI 辨識、標籤、存到聯絡人與雲端'
@@ -25,13 +26,16 @@ const SHEETS = {
   '會面參與者': ['會面ID', '人物ID'],
   '附件': ['ID', '會面ID', '類型', '雲端硬碟檔案ID', 'AI轉出文字', '檔名', '人物ID', '建立時間'],
   '關係': ['ID', '人物ID_A', '人物ID_B', '關係', '備註', '建立時間'],
+  '團體': ['ID', '名稱', '類型', '備註', '建立時間', '更新時間'],
+  '團體成員': ['ID', '團體ID', '人物ID', '角色', '備註', '建立時間'],
   '標籤': ['名稱', 'Google聯絡人群組ID']
 };
-const SKEY = { '人物': 'people', '名片': 'cards', '會面': 'meets', '會面參與者': 'parts', '附件': 'atts', '關係': 'rels' };
-const LOAD = ['人物', '名片', '會面', '會面參與者', '附件', '關係'];
+const SKEY = { '人物': 'people', '名片': 'cards', '會面': 'meets', '會面參與者': 'parts', '附件': 'atts', '關係': 'rels', '團體': 'orgs', '團體成員': 'mems' };
+const LOAD = ['人物', '名片', '會面', '會面參與者', '附件', '關係', '團體', '團體成員'];
 const PHONE_LABEL = { mobile: '手機', work: '公司', fax: '傳真', home: '住家', other: '其他' };
 // 關係是「B 是 A 的 ○○」；從 B 的頁面看要換成相反的稱呼
 const REL_TYPES = ['認識', '同事', '朋友', '合作夥伴', '上司', '部屬', '介紹人', '經他介紹', '親屬', '其他'];
+const ORG_TYPES = ['單位', '學校', '專案／事件', '委員會／小組', '社團／協會', '其他'];
 const REL_INV = { '上司': '部屬', '部屬': '上司', '介紹人': '經他介紹', '經他介紹': '介紹人' };
 const PEOPLE = 'https://people.googleapis.com/v1/';
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets/';
@@ -147,28 +151,35 @@ const login = () => tokenClient && tokenClient.requestAccessToken({ prompt: '' }
 $('btnIn').onclick = login; $('btnLoginBar').onclick = login;
 
 /* ================= 畫面切換 ================= */
-const VIEWS = ['setup', 'signin', 'cards', 'review', 'meet', 'search', 'person', 'settings'];
+const VIEWS = ['setup', 'signin', 'cards', 'review', 'meet', 'search', 'person', 'group', 'settings'];
 const TABS = ['cards', 'meet', 'search', 'settings'];
-let view = '', backTo = 'search', curPerson = null;
+let view = '', backTo = 'search', curPerson = null, curGroup = null, hist = [];
+// 在人物、群組頁之間點來點去時記住路徑，返回時一層層回去
+function pushHere(kind, id) {
+  if (view === 'person') { if (!(kind === 'p' && id === curPerson)) hist.push(['p', curPerson]); }
+  else if (view === 'group') { if (!(kind === 'g' && id === curGroup)) hist.push(['g', curGroup]); }
+  else { hist = []; backTo = view || 'search'; }
+}
 function show(v) {
   view = v;
   for (const x of VIEWS) $('v-' + x).classList.toggle('hide', x !== v);
-  $('nav').classList.toggle('hide', !(TABS.includes(v) || v === 'person'));
+  $('nav').classList.toggle('hide', !(TABS.includes(v) || v === 'person' || v === 'group'));
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.tab === v);
-  $('btnBackTop').classList.toggle('hide', !['review', 'person'].includes(v));
-  $('title').textContent = { review: '確認名片', person: '人物', meet: '會面紀錄', search: '查詢', settings: '設定' }[v] || '名片會面紀錄';
+  $('btnBackTop').classList.toggle('hide', !['review', 'person', 'group'].includes(v));
+  $('title').textContent = { review: '確認名片', person: '人物', group: '單位／事項', meet: '會面紀錄', search: '查詢', settings: '設定' }[v] || '名片會面紀錄';
   scrollTo(0, 0);
   if (v === 'cards') refreshQueue();
   if (v === 'search') runSearch();
   if (v === 'settings') refreshLocal();
 }
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.tab);
-$('btnBackTop').onclick = () => { if (view === 'review') { cur = null; show('cards'); } else show(backTo); };
+$('btnBackTop').onclick = () => { if (view === 'review') { cur = null; show('cards'); } else if (hist.length) { const [k, id] = hist.pop(); if (k === 'p') openPerson(id, null, 'back'); else openGroup(id, 'back'); } else show(backTo); };
 
 /* ================= 資料：本機快取 + 雲端同步 ================= */
+function emptyD() { return { people: [], cards: [], meets: [], parts: [], atts: [], rels: [], orgs: [], mems: [] }; }
 const store = {};
 let me = {}, groups = [], contacts = [];
-let D = { people: [], cards: [], meets: [], parts: [], atts: [], rels: [] };
+let D = emptyD();
 let ready = false, storeOk = false, syncing = false, lastSync = 0;
 
 let cacheT;
@@ -176,7 +187,7 @@ function saveCacheSoon() { clearTimeout(cacheT); cacheT = setTimeout(() => DB.pu
 async function loadCache() {
   const c = await DB.get('cache', 'data').catch(() => null);
   if (!c) return false;
-  D = Object.assign({ people: [], cards: [], meets: [], parts: [], atts: [], rels: [] }, c.D);
+  D = Object.assign(emptyD(), c.D);
   contacts = c.contacts || []; groups = c.groups || []; me = c.me || {}; lastSync = c.at || 0;
   showMe(); buildIndex(); ready = true; renderAll();
   return true;
@@ -185,6 +196,7 @@ function renderAll() {
   renderRecentCards(); renderRecentMeets(); fillTagSelect(); refreshQueue();
   if (view === 'search') runSearch();
   if (view === 'person' && curPerson && !pEditing) openPerson(curPerson, backTo, true);
+  if (view === 'group' && curGroup && !gEditing) openGroup(curGroup, true);
   if (view === 'settings') refreshLocal();
 }
 
@@ -258,7 +270,7 @@ async function ensureStore() {
   const owner = me.emailAddresses?.[0]?.value;
   if (c.owner === owner && c.sheet && c.orig && c.meet && c.ppl) Object.assign(store, c);
   else {
-    if (c.owner && c.owner !== owner) { await DB.del('cache', 'data'); D = { people: [], cards: [], meets: [], parts: [], atts: [], rels: [] }; }
+    if (c.owner && c.owner !== owner) { await DB.del('cache', 'data'); D = emptyD(); }
     store.root = await folder(ROOT);
     store.img = await folder(IMG_DIR, store.root);
     store.orig = await folder(ORIG_DIR, store.root);
@@ -382,10 +394,10 @@ const fileLink = (id, text, kind) => {
 };
 
 /* ================= 人物索引 ================= */
-let ents = new Map(), pidKey = new Map();
+let ents = new Map(), pidKey = new Map(), orgs = new Map();
 function buildIndex() {
   ents = new Map(); pidKey = new Map();
-  const ent = (key, name) => { if (!ents.has(key)) ents.set(key, { key, name: name || '', contact: null, pids: [], rows: [], cards: [], meets: [], files: [], rels: [], tags: new Set(), en: '' }); return ents.get(key); };
+  const ent = (key, name) => { if (!ents.has(key)) ents.set(key, { key, name: name || '', contact: null, pids: [], rows: [], cards: [], meets: [], files: [], rels: [], orgs: [], tags: new Set(), en: '' }); return ents.get(key); };
   for (const c of contacts) {
     const e = ent(c.resourceName, c.names?.[0]?.displayName); e.contact = c;
     e.en = c.nicknames?.[0]?.value || '';
@@ -404,12 +416,18 @@ function buildIndex() {
     const a = ents.get(pidKey.get(r[1])), b = ents.get(pidKey.get(r[2]));
     if (a && b) { a.rels.push({ id: r[0], other: b.key, type: r[3], note: r[4] }); b.rels.push({ id: r[0], other: a.key, type: REL_INV[r[3]] || r[3], note: r[4] }); }
   }
+  orgs = new Map();
+  for (const g of D.orgs) orgs.set(g[0], { id: g[0], name: g[1] || '', type: g[2] || '其他', note: g[3] || '', row: g, mems: [] });
+  for (const m of D.mems) {
+    const g = orgs.get(m[1]), k = pidKey.get(m[2]), e = ents.get(k);
+    if (g && e && !e.orgs.some(o => o.gid === g.id)) { g.mems.push({ id: m[0], key: k, role: m[3] || '', note: m[4] || '' }); e.orgs.push({ id: m[0], gid: g.id, role: m[3] || '' }); }
+  }
   for (const e of ents.values()) {
     e.last = e.meets.reduce((a, m) => (m[1] > a ? m[1] : a), '');
     const lc = e.cards[e.cards.length - 1], o = e.contact?.organizations?.[0];
     e.org = o ? [o.name, o.title].filter(Boolean).join('・') : lc ? [lc[3], lc[5]].filter(Boolean).join('・') : '';
     e.note = e.rows.map(r => r[5]).filter(Boolean).join('\n');
-    e.text = norm([e.name, e.en, e.org, e.note,
+    e.text = norm([e.name, e.en, e.org, e.note, ...e.orgs.map(o => orgs.get(o.gid)?.name),
       ...(e.contact?.names || []).map(n => n.displayName), ...(e.contact?.organizations || []).flatMap(o => [o.name, o.department, o.title]),
       ...(e.contact?.emailAddresses || []).map(x => x.value), ...e.cards.flatMap(c => [c[3], c[4], c[5], c[7], c[8]])].join(' '));
     e.phones = [...(e.contact?.phoneNumbers || []).map(p => digits(p.value)), ...e.cards.flatMap(c => String(c[6] || '').split('\n').map(digits))].filter(Boolean);
@@ -974,10 +992,122 @@ function renderRels(e) {
   }
 }
 
+/* ================= 單位／學校／事項（群組） ================= */
+for (const id of ['oType', 'gType']) $(id).append(...ORG_TYPES.map(t => el('option', { value: t, textContent: t })));
+const orgByName = name => [...orgs.values()].find(g => norm(g.name) === norm(name));
+function newOrg(name, type) { const row = [uid('O'), name.trim(), type || '單位', '', nowStr(), nowStr()]; return { id: row[0], op: { s: '團體', t: 'append', rows: [row] } }; }
+async function joinOrg(key, gid, role, extra) {
+  const e = ents.get(key); if (!e) return;
+  if (e.orgs.some(o => o.gid === gid)) { status('已經在這個群組裡', 1500); return; }
+  const pid = ensurePid(key);
+  await queue({ kind: 'ops' }, [...(extra || []), ...takePeopleOps(), { s: '團體成員', t: 'append', rows: [[uid('G'), gid, pid, role || '', '', nowStr()]] }]);
+}
+// 這個人目前與過去的單位（聯絡人、各張名片），作為建議
+function companiesOf(e) {
+  const m = new Map();
+  for (const o of e.contact?.organizations || []) if (o.name) m.set(norm(o.name), { name: o.name, role: o.title || '' });
+  for (const c of e.cards) if (c[3] && !m.has(norm(c[3]))) m.set(norm(c[3]), { name: c[3], role: c[5] || '' });
+  return [...m.values()];
+}
+function orgSuggest(input, box, onPick, onCreate) {
+  const raw = input.value.trim(), q = norm(raw); box.textContent = '';
+  if (!q) { box.classList.add('hide'); return; }
+  const res = [...orgs.values()].filter(g => norm(g.name).includes(q)).slice(0, 10);
+  for (const g of res) { const d = el('div', {}, el('b', { textContent: g.name }), ' ', el('span', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人` })); d.onclick = () => { input.value = ''; box.classList.add('hide'); onPick(g); }; box.append(d); }
+  if (onCreate && !res.some(g => norm(g.name) === q)) { const d = el('div', {}, '＋ 建立「', el('b', { textContent: raw }), '」'); d.onclick = () => { input.value = ''; box.classList.add('hide'); onCreate(raw); }; box.append(d); }
+  box.classList.remove('hide');
+}
+$('oWho').addEventListener('input', () => orgSuggest($('oWho'), $('oSugg'),
+  g => { joinOrg(curPerson, g.id, $('oRole').value.trim()); $('oRole').value = ''; },
+  name => { const n = newOrg(name, $('oType').value); joinOrg(curPerson, n.id, $('oRole').value.trim(), [n.op]); $('oRole').value = ''; status('已建立並加入「' + name + '」', 1500); }));
+function renderOrgs(e) {
+  const box = $('pOrgs'); box.textContent = '';
+  for (const o of e.orgs) {
+    const g = orgs.get(o.gid); if (!g) continue;
+    const x = el('button', { type: 'button', className: 'link', textContent: '移除' });
+    x.onclick = () => { if (confirmInline(x, '確定？')) queueOps([{ s: '團體成員', t: 'deleteWhere', val: o.id }]); };
+    const n = el('div', {}, el('b', { textContent: g.name }), el('span', { className: 'mute', textContent: [g.type, o.role, `${g.mems.length} 人`].filter(Boolean).join('・') }));
+    n.onclick = () => openGroup(g.id);
+    box.append(el('div', { className: 'item' }, n, x));
+  }
+  const joined = new Set(e.orgs.map(o => norm(orgs.get(o.gid)?.name)));
+  const sug = companiesOf(e).filter(c => !joined.has(norm(c.name)));
+  if (!e.orgs.length && !sug.length) box.append(el('p', { className: 'mute', textContent: '還沒有加入任何單位或事項。' }));
+  if (sug.length) {
+    box.append(el('div', { className: 'f', textContent: '名片／聯絡人上的單位（點選加入）' }));
+    const t = el('div', { className: 'tags', style: 'margin-top:6px' });
+    for (const c of sug) {
+      const b = el('button', { type: 'button', className: 'tag', textContent: '＋ ' + c.name });
+      b.onclick = () => { const g = orgByName(c.name); if (g) joinOrg(e.key, g.id, c.role); else { const n = newOrg(c.name, '單位'); joinOrg(e.key, n.id, c.role, [n.op]); } };
+      t.append(b);
+    }
+    box.append(t);
+  }
+}
+
+let gEditing = false;
+function openGroup(gid, mode) {
+  const g = orgs.get(gid); if (!g) return;
+  if (mode !== true) { if (mode !== 'back') pushHere('g', gid); gEditing = false; $('gEdit').classList.add('hide'); $('gHead').classList.remove('hide'); }
+  curGroup = gid;
+  const h = $('gHead'); h.textContent = '';
+  h.append(el('h2', { style: 'font-size:22px;margin:0', textContent: g.name }), el('div', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人` }));
+  if (g.note) h.append(el('div', { className: 'pre note', textContent: g.note }));
+  const r = el('div', { className: 'row' });
+  const eb = el('button', { type: 'button', className: 'ghost', textContent: '編輯' });
+  eb.onclick = () => { gEditing = true; $('gName').value = g.name; $('gType').value = g.type; $('gNote').value = g.note; $('gEdit').classList.remove('hide'); $('gHead').classList.add('hide'); };
+  const nb = el('button', { type: 'button', textContent: '與成員新增會面' });
+  nb.onclick = async () => { await useDraft('meet-draft'); for (const m of orgs.get(gid).mems) addPart(ents.get(m.key)); if (!mDraft.m.topic && g.type === '專案／事件') mDraft.m.topic = g.name; await DB.put('items', mDraft); renderDraft(); show('meet'); };
+  r.append(eb, nb); h.append(r);
+
+  const box = $('gMembers'); box.textContent = '';
+  const mems = g.mems.map(m => ({ m, e: ents.get(m.key) })).filter(x => x.e).sort((a, b) => (b.e.last || '').localeCompare(a.e.last || '') || a.e.name.localeCompare(b.e.name, 'zh-Hant'));
+  for (const { m, e } of mems) {
+    const x = el('button', { type: 'button', className: 'link', textContent: '移除' });
+    x.onclick = () => { if (confirmInline(x, '確定？')) queueOps([{ s: '團體成員', t: 'deleteWhere', val: m.id }]); };
+    const n = el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: [m.role, e.org].filter(Boolean).join('・') }));
+    n.onclick = () => openPerson(e.key);
+    box.append(el('div', { className: 'item' }, n, x));
+  }
+  if (!mems.length) box.append(el('p', { className: 'mute', textContent: '還沒有成員。' }));
+  // 單位、學校：聯絡人或名片上寫著這個名稱的人
+  const sb = $('gSuggest'); sb.textContent = '';
+  if (['單位', '學校'].includes(g.type) && norm(g.name).length >= 2) {
+    const q = norm(g.name), have = new Set(g.mems.map(m => m.key));
+    const cand = [...ents.values()].filter(e => e.name && !have.has(e.key) && companiesOf(e).some(c => norm(c.name).includes(q) || q.includes(norm(c.name)))).slice(0, 30);
+    if (cand.length) {
+      sb.append(el('div', { className: 'f', textContent: '可能也是這個單位的人（點選加入）' }));
+      const t = el('div', { className: 'tags', style: 'margin-top:6px' });
+      for (const e of cand) { const c = companiesOf(e).find(c => norm(c.name).includes(q) || q.includes(norm(c.name))); const b = el('button', { type: 'button', className: 'tag', textContent: '＋ ' + e.name }); b.onclick = () => joinOrg(e.key, g.id, c?.role || ''); t.append(b); }
+      sb.append(t);
+    }
+  }
+  const ml = $('gMeets'); ml.textContent = '';
+  const keys = new Set(g.mems.map(m => m.key));
+  const ms = D.meets.filter(m => D.parts.some(p => p[0] === m[0] && keys.has(pidKey.get(p[1])))).sort((a, b) => String(b[1]).localeCompare(String(a[1]))).slice(0, 30);
+  for (const m of ms) ml.append(meetEl(m));
+  if (!ms.length) ml.append(el('p', { className: 'mute', textContent: '成員還沒有會面紀錄。' }));
+  if (view !== 'group') show('group');
+}
+$('gWho').addEventListener('input', () => suggest($('gWho'), $('gSugg'), orgs.get(curGroup)?.mems.map(m => m.key) || [], e => { joinOrg(e.key, curGroup, $('gRole').value.trim()); $('gRole').value = ''; }));
+$('btnGCancel').onclick = () => { gEditing = false; $('gEdit').classList.add('hide'); $('gHead').classList.remove('hide'); };
+$('btnGSave').onclick = async () => {
+  const g = orgs.get(curGroup); if (!g) return;
+  const name = $('gName').value.trim(); if (!name) { status('名稱不能空白', 1500); return; }
+  gEditing = false; $('gEdit').classList.add('hide'); $('gHead').classList.remove('hide');
+  await queueOps([{ s: '團體', t: 'upsert', row: [g.id, name, $('gType').value, $('gNote').value.trim(), g.row[4] || nowStr(), nowStr()] }]);
+};
+$('btnGDel').onclick = async () => {
+  if (!confirmInline($('btnGDel'), '確定刪除？成員關聯一併移除')) return;
+  const gid = curGroup; gEditing = false;
+  await queueOps([{ s: '團體成員', t: 'deleteWhere', col: 1, val: gid }, { s: '團體', t: 'deleteWhere', val: gid }]);
+  $('btnBackTop').click();
+};
+
 /* ================= 人物頁 ================= */
 async function openPerson(key, from, keepScroll) {
   const e = ents.get(key); if (!e) return;
-  if (!keepScroll) { backTo = from || 'search'; pEditing = false; $('pEdit').classList.add('hide'); $('pHead').classList.remove('hide'); }
+  if (keepScroll !== true) { if (!keepScroll) pushHere('p', key); pEditing = false; $('pEdit').classList.add('hide'); $('pHead').classList.remove('hide'); }
   curPerson = key;
   const h = $('pHead'); h.textContent = '';
   const lc = e.cards[e.cards.length - 1];
@@ -1007,6 +1137,7 @@ async function openPerson(key, from, keepScroll) {
   h.append(r);
 
   renderRels(e);
+  renderOrgs(e);
 
   // 檔案與照片
   const fb = $('pFileList'); fb.textContent = '';
@@ -1250,6 +1381,9 @@ function fillTagSelect() {
   const s = $('sTag'), v = s.value; s.textContent = ''; s.append(el('option', { value: '', textContent: '全部' }));
   for (const g of groups) s.append(el('option', { value: g.id, textContent: `${g.name}（${g.n}）` }));
   s.value = v;
+  const o = $('sGrp'), ov = o.value; o.textContent = ''; o.append(el('option', { value: '', textContent: '全部' }));
+  for (const g of [...orgs.values()].sort((a, b) => a.type.localeCompare(b.type, 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant'))) o.append(el('option', { value: g.id, textContent: `${g.name}（${g.type}・${g.mems.length} 人）` }));
+  o.value = ov;
 }
 for (const b of document.querySelectorAll('[data-range]')) b.onclick = () => {
   const n = new Date(); let a, z = n;
@@ -1259,9 +1393,9 @@ for (const b of document.querySelectorAll('[data-range]')) b.onclick = () => {
   if (b.dataset.range === 'year') a = new Date(n.getFullYear(), 0, 1);
   $('sFrom').value = ymd(a); $('sTo').value = ymd(z); runSearch();
 };
-$('sClear').onclick = () => { $('sQ').value = ''; $('sFrom').value = ''; $('sTo').value = ''; $('sTag').value = ''; runSearch(); };
+$('sClear').onclick = () => { $('sQ').value = ''; $('sFrom').value = ''; $('sTo').value = ''; $('sTag').value = ''; $('sGrp').value = ''; runSearch(); };
 let sT;
-for (const id of ['sQ', 'sFrom', 'sTo', 'sTag']) $(id).addEventListener('input', () => { clearTimeout(sT); sT = setTimeout(runSearch, 200); });
+for (const id of ['sQ', 'sFrom', 'sTo', 'sTag', 'sGrp']) $(id).addEventListener('input', () => { clearTimeout(sT); sT = setTimeout(runSearch, 200); });
 
 function hl(text, q) {
   const s = String(text || ''); if (!q) return s;
@@ -1272,12 +1406,13 @@ function hl(text, q) {
 function runSearch() {
   const box = $('sResults'); box.textContent = '';
   if (!ready) { $('sCount').textContent = '登入並載入資料後即可查詢。'; return; }
-  const raw = $('sQ').value.trim(), q = norm(raw), qd = digits(raw), from = $('sFrom').value, to = $('sTo').value, tag = $('sTag').value;
-  if (!q && !from && !to && !tag) { $('sCount').textContent = '輸入關鍵字，或選日期區間、標籤。'; return; }
+  const raw = $('sQ').value.trim(), q = norm(raw), qd = digits(raw), from = $('sFrom').value, to = $('sTo').value, tag = $('sTag').value, grp = $('sGrp').value;
+  if (!q && !from && !to && !tag && !grp) { $('sCount').textContent = '輸入關鍵字，或選日期區間、標籤。'; return; }
   const out = [];
   for (const e of ents.values()) {
     if (!e.name) continue;
     if (tag && !e.tags.has(tag)) continue;
+    if (grp && !e.orgs.some(o => o.gid === grp)) continue;
     let ms = e.meets;
     if (from || to) { ms = ms.filter(m => { const d = String(m[1]).slice(0, 10); return (!from || d >= from) && (!to || d <= to); }); if (!ms.length) continue; }
     let snip = null, hit = !q;
@@ -1290,7 +1425,9 @@ function runSearch() {
     out.push({ e, snip, last: ms.reduce((a, m) => (m[1] > a ? m[1] : a), '') });
   }
   out.sort((a, b) => (b.last || '').localeCompare(a.last || '') || b.e.cards.length - a.e.cards.length || a.e.name.localeCompare(b.e.name, 'zh-Hant'));
-  $('sCount').textContent = `找到 ${out.length} 人` + (out.length > 100 ? '，顯示前 100 位' : '');
+  const gs = q ? [...orgs.values()].filter(g => norm(g.name + ' ' + g.note).includes(q)) : [];
+  for (const g of gs) { const it = el('div', { className: 'item' }, el('div', {}, el('b', { textContent: g.name }), el('span', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人` })), el('span', { className: 'when', textContent: '單位／事項' })); it.onclick = () => openGroup(g.id); box.append(it); }
+  $('sCount').textContent = (gs.length ? `${gs.length} 個單位／事項、` : '') + `找到 ${out.length} 人` + (out.length > 100 ? '，顯示前 100 位' : '');
   for (const { e, snip, last } of out.slice(0, 100)) {
     const it = el('div', { className: 'item' }, el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: e.org }), snip), el('span', { className: 'when', textContent: last ? last.slice(0, 10) : '' }));
     it.onclick = () => openPerson(e.key, 'search');
