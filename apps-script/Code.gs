@@ -43,7 +43,7 @@ function doPost(e) {
 }
 
 function doGet() {
-  return json_({ ok: true, service: '名片會面紀錄 AI 轉送' });
+  return json_({ ok: true, service: '名片會面紀錄 AI 轉送', version: SCRIPT_VERSION });
 }
 
 /* ---------- 身分驗證 ---------- */

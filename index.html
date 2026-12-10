@@ -359,6 +359,11 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       <h2>AI 連線</h2>
       <p class="mute" id="aiState">尚未測試</p>
       <div class="row"><button class="ghost small" type="button" id="btnPing">測試 AI 連線</button></div>
+      <p class="mute" style="margin:12px 0 0">App 連到的 Apps Script 網址結尾：<code id="aiUrl"></code></p>
+      <details style="margin-top:6px"><summary class="mute">更換網址（新增了部署作業時使用）▾</summary>
+        <input type="url" id="aiUrlIn" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+        <div class="row"><button class="small" type="button" id="btnAiUrl">儲存網址</button><button class="link" type="button" id="btnAiUrlReset">恢復預設</button></div>
+      </details>
     </div>
     <div class="card">
       <h2>資料位置</h2>

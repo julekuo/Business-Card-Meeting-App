@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.2';
 const SCRIPT_NEED = '2.4.1'; // 需要的 Apps Script 版本
 const APP_DATE = '2026-12-09';
 const CHANGES = [
+  'v2.4.2（2026-12-10）：設定頁可查看與更改 Apps Script 網址；連線測試通過後自動重試失敗的辨識',
   'v2.4.1（2026-12-10）：文件辨識會合併同一案件的對話與公文、標出期限與可疑日期；設定頁檢查 Apps Script 版本',
   'v2.4.0（2026-12-10）：從公文、會議資料、LINE 截圖或 PDF 建立會面；一次多檔、一檔多筆；對象與相關事項自動比對；找不到的人只記在 App；文件全文可查詢',
   'v2.3.0（2026-12-09）：會面可標記「相關事項」（專案、案件、活動），事項頁列出所有相關會面；可直接在會面表單建立新事項',
@@ -17,7 +18,8 @@ const CHANGES = [
 /* ================= 設定 ================= */
 const CFG = window.APP_CONFIG || {};
 const CLIENT_ID = CFG.GOOGLE_CLIENT_ID || '';
-const AI_URL = CFG.APPS_SCRIPT_URL || '';
+let AI_URL = ''; try { AI_URL = localStorage.getItem('aiUrl') || ''; } catch (e) {}
+AI_URL = AI_URL || CFG.APPS_SCRIPT_URL || '';
 const SCOPE_CONTACTS = 'https://www.googleapis.com/auth/contacts';
 const SCOPE_DRIVE = 'https://www.googleapis.com/auth/drive.file';
 const SCOPE_CAL = 'https://www.googleapis.com/auth/calendar.events';
@@ -1742,10 +1744,24 @@ $('btnPing').onclick = async () => {
     const j = await (await fetch(AI_URL, { method: 'POST', body: JSON.stringify({ action: 'ping', token }) })).json();
     if (!j.ok) throw new Error(j.error);
     const old = !j.version || j.version < SCRIPT_NEED;
+    if (!old) { // 更新成功：因舊版而失敗的辨識自動重試
+      let n = 0;
+      for (const d of await DB.all('items')) if (d.kind === 'docscan' && d.status === 'scan-fail' && /Apps Script/.test(d.error || '')) { d.status = 'scan-wait'; await DB.put('items', d); n++; }
+      if (n) { status(`已重新辨識 ${n} 批文件`, 2500); refreshDocs(); pumpDocs(); }
+    }
     $('aiState').className = old ? 'err' : 'okc';
     $('aiState').textContent = `連線正常：${j.email}，模型 ${j.model}，金鑰${j.keySet ? '已設定' : '尚未設定'}；Apps Script 版本 ${j.version || '舊版'}` + (old ? `，需要 ${SCRIPT_NEED} 以上，請重新部署「新版本」` : '');
   } catch (e) { $('aiState').className = 'err'; $('aiState').textContent = e.message; }
 };
+function showAiUrl() { $('aiUrl').textContent = AI_URL ? '…' + AI_URL.replace(/\/exec$/, '').slice(-12) + '/exec' : '未設定'; $('aiUrlIn').value = AI_URL; }
+showAiUrl();
+$('btnAiUrl').onclick = () => {
+  const v = $('aiUrlIn').value.trim();
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(v)) { status('網址格式應為 https://script.google.com/macros/s/…/exec', 3000); return; }
+  AI_URL = v; try { localStorage.setItem('aiUrl', v); } catch (e) {}
+  showAiUrl(); status('已更換網址，請按「測試 AI 連線」', 2500);
+};
+$('btnAiUrlReset').onclick = () => { try { localStorage.removeItem('aiUrl'); } catch (e) {} AI_URL = CFG.APPS_SCRIPT_URL || ''; showAiUrl(); status('已恢復預設網址', 1500); };
 $('btnClearImg').onclick = async () => { if (!confirmInline($('btnClearImg'), '確定清除？')) return; await DB.clear('imgs'); refreshLocal(); status('已清除圖片快取', 1500); };
 async function refreshLocal() {
   setSyncState();
