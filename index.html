@@ -109,6 +109,14 @@ a{color:var(--brand)}
 .vbody{flex:1;display:flex;align-items:center;justify-content:center;overflow:auto;color:#fff;padding:8px}
 .vbody img{max-width:100%;max-height:100%;object-fit:contain}
 .vbody a{color:#fff}
+.tray{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.trayitem{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:6px 8px}
+.trayitem img,.trayitem .pdf{width:44px;height:44px;object-fit:cover;border-radius:6px;flex:none;background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--bad)}
+.trayitem .nm{flex:1;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trayitem button{min-height:34px;width:34px;padding:0;background:transparent;color:var(--mute);border:1px solid var(--line)}
+.pmap{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start;margin-top:6px}
+.pmap input,.pmap select{margin-top:0}
+.pmap .mute{display:block;font-size:12px;margin-top:2px}
 ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
 </style>
 </head>
@@ -180,6 +188,18 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
 
   <!-- 會面 -->
   <section class="hide" id="v-meet">
+    <div class="card">
+      <h2>從文件建立會面</h2>
+      <p class="mute" style="margin:0">公文、會議資料、簽到表、LINE 截圖或轉傳的圖片與 PDF。可以連續拍或一次選多個，一個檔案裡有幾次會面都會分別列出。</p>
+      <div class="tray" id="dTray"></div>
+      <div class="row">
+        <label class="btn ghost small">拍照<input type="file" accept="image/*" capture="environment" id="dCam"></label>
+        <label class="btn ghost small">選圖片或 PDF<input type="file" multiple accept="image/*,application/pdf" id="dPick"></label>
+        <button type="button" id="btnDocGo" class="small hide">開始辨識</button>
+      </div>
+      <div class="qstat" id="dStat"></div>
+      <div class="row"><button type="button" id="btnDocs" class="grow hide">確認辨識結果</button></div>
+    </div>
     <div class="card">
       <h2 id="mHead">新增會面</h2>
       <div class="three">
@@ -293,6 +313,15 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       </div>
     </div>
     <div class="card"><h2>時間軸</h2><div class="tl" id="pTimeline"></div></div>
+  </section>
+
+  <!-- 文件辨識結果 -->
+  <section class="hide" id="v-docs">
+    <div class="card">
+      <p class="mute" id="docCount" style="margin:0"></p>
+      <div class="row"><button type="button" id="btnDocAll" class="ghost small">全部存檔</button></div>
+    </div>
+    <div id="docList"></div>
   </section>
 
   <!-- 單位／事項 -->

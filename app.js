@@ -1,9 +1,10 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const APP_DATE = '2026-12-09';
 const CHANGES = [
+  'v2.4.0（2026-12-10）：從公文、會議資料、LINE 截圖或 PDF 建立會面；一次多檔、一檔多筆；對象與相關事項自動比對；找不到的人只記在 App；文件全文可查詢',
   'v2.3.0（2026-12-09）：會面可標記「相關事項」（專案、案件、活動），事項頁列出所有相關會面；可直接在會面表單建立新事項',
   'v2.2.0（2026-12-09）：單位／學校／專案事件等群組，人物可加入並註明角色；群組頁列出成員與相關會面；依任職單位建議成員',
   'v2.1.0（2026-12-09）：人物與會面可編輯、補充檔案照片；AI 依附件整理人事時地物；手機端資料快取與定時同步；圖片快取；相關人物；版本資訊',
@@ -21,7 +22,7 @@ const SCOPE_CAL = 'https://www.googleapis.com/auth/calendar.events';
 const SCOPES = ['openid', 'email', 'profile', SCOPE_CONTACTS, SCOPE_DRIVE, SCOPE_CAL];
 const ROOT = '名片App', IMG_DIR = '名片圖', ORIG_DIR = '名片原始照片', MEET_DIR = '會面', PPL_DIR = '人物檔案', SHEET_NAME = '名片會面資料庫';
 const SHEETS = {
-  '人物': ['ID', '姓名', '英文名', 'Google聯絡人ID', '標籤', '備註', '建立時間', '更新時間'],
+  '人物': ['ID', '姓名', '英文名', 'Google聯絡人ID', '標籤', '備註', '建立時間', '更新時間', '單位', '職稱'],
   '名片': ['ID', '人物ID', '姓名', '單位', '部門', '職稱', '電話', 'Email', '地址', '網址', '正面圖ID', '反面圖ID', '取得日期', 'AI原始結果', '原始照片ID'],
   '會面': ['ID', '日期時間', '地點', '主題', '談話內容', 'AI摘要', 'Google日曆事件ID', '時長(分)', '更新時間'],
   '會面參與者': ['會面ID', '人物ID'],
@@ -153,7 +154,7 @@ const login = () => tokenClient && tokenClient.requestAccessToken({ prompt: '' }
 $('btnIn').onclick = login; $('btnLoginBar').onclick = login;
 
 /* ================= 畫面切換 ================= */
-const VIEWS = ['setup', 'signin', 'cards', 'review', 'meet', 'search', 'person', 'group', 'settings'];
+const VIEWS = ['setup', 'signin', 'cards', 'review', 'meet', 'search', 'person', 'group', 'docs', 'settings'];
 const TABS = ['cards', 'meet', 'search', 'settings'];
 let view = '', backTo = 'search', curPerson = null, curGroup = null, hist = [];
 // 在人物、群組頁之間點來點去時記住路徑，返回時一層層回去
@@ -167,15 +168,16 @@ function show(v) {
   for (const x of VIEWS) $('v-' + x).classList.toggle('hide', x !== v);
   $('nav').classList.toggle('hide', !(TABS.includes(v) || v === 'person' || v === 'group'));
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.tab === v);
-  $('btnBackTop').classList.toggle('hide', !['review', 'person', 'group'].includes(v));
-  $('title').textContent = { review: '確認名片', person: '人物', group: '單位／事項', meet: '會面紀錄', search: '查詢', settings: '設定' }[v] || '名片會面紀錄';
+  $('btnBackTop').classList.toggle('hide', !['review', 'person', 'group', 'docs'].includes(v));
+  $('title').textContent = { review: '確認名片', person: '人物', group: '單位／事項', docs: '確認文件辨識', meet: '會面紀錄', search: '查詢', settings: '設定' }[v] || '名片會面紀錄';
   scrollTo(0, 0);
   if (v === 'cards') refreshQueue();
   if (v === 'search') runSearch();
   if (v === 'settings') refreshLocal();
+  if (v === 'meet') refreshDocs();
 }
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.tab);
-$('btnBackTop').onclick = () => { if (view === 'review') { cur = null; show('cards'); } else if (hist.length) { const [k, id] = hist.pop(); if (k === 'p') openPerson(id, null, 'back'); else openGroup(id, 'back'); } else show(backTo); };
+$('btnBackTop').onclick = () => { if (view === 'review') { cur = null; show('cards'); } else if (view === 'docs') show('meet'); else if (hist.length) { const [k, id] = hist.pop(); if (k === 'p') openPerson(id, null, 'back'); else openGroup(id, 'back'); } else show(backTo); };
 
 /* ================= 資料：本機快取 + 雲端同步 ================= */
 function emptyD() { return { people: [], cards: [], meets: [], parts: [], atts: [], rels: [], orgs: [], mems: [], mlinks: [] }; }
@@ -230,13 +232,13 @@ async function sync(force) {
     pruneImgs();
   } catch (e) { if (!e.login) status((e.net ? '' : '同步失敗：') + e.message, 4000); }
   finally { syncing = false; setSyncState(); }
-  pumpScan(); pumpSave();
+  pumpScan(); pumpSave(); pumpDocs();
 }
 // 回到 App、或開著時每 15 分鐘，自動同步
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   checkExpiry();
-  if (token && Date.now() - lastSync > SYNC_ON_RETURN) sync(); else { pumpScan(); pumpSave(); }
+  if (token && Date.now() - lastSync > SYNC_ON_RETURN) sync(); else { pumpScan(); pumpSave(); pumpDocs(); }
 });
 setInterval(() => { checkExpiry(); if (document.visibilityState === 'visible' && token && Date.now() - lastSync > SYNC_EVERY) sync(); }, 60000);
 addEventListener('online', () => { pumpSave(); });
@@ -429,7 +431,8 @@ function buildIndex() {
   for (const e of ents.values()) {
     e.last = e.meets.reduce((a, m) => (m[1] > a ? m[1] : a), '');
     const lc = e.cards[e.cards.length - 1], o = e.contact?.organizations?.[0];
-    e.org = o ? [o.name, o.title].filter(Boolean).join('・') : lc ? [lc[3], lc[5]].filter(Boolean).join('・') : '';
+    const pr = e.rows.find(r => r[8] || r[9]);
+    e.org = o ? [o.name, o.title].filter(Boolean).join('・') : lc ? [lc[3], lc[5]].filter(Boolean).join('・') : pr ? [pr[8], pr[9]].filter(Boolean).join('・') : '';
     e.note = e.rows.map(r => r[5]).filter(Boolean).join('\n');
     e.text = norm([e.name, e.en, e.org, e.note, ...e.orgs.map(o => orgs.get(o.gid)?.name),
       ...(e.contact?.names || []).map(n => n.displayName), ...(e.contact?.organizations || []).flatMap(o => [o.name, o.department, o.title]),
@@ -450,6 +453,13 @@ function ensurePid(key, fallback) {
   applyLocal(op); buildIndex();
   pendingPeopleOps.push(op);
   return row[0];
+}
+// 只記在 App、沒有 Google 聯絡人的人物（例如簽到表、陳情文件上的人）
+function newAppPerson(name, org, title, note) {
+  const row = [uid('P'), name, '', '', '', note || '', nowStr(), nowStr(), org || '', title || ''];
+  const op = { s: '人物', t: 'append', rows: [row] };
+  applyLocal(op); buildIndex(); pendingPeopleOps.push(op);
+  return 'P:' + row[0];
 }
 // 新建的人物列併入下一個上傳項目的最前面，確保比引用它的資料先寫入
 let pendingPeopleOps = [];
@@ -857,7 +867,7 @@ const LABEL_OF = { mobile: 'mobile', work: 'work', home: 'home', workFax: 'fax',
 const LABEL_TXT = Object.fromEntries(Object.entries(PHONE_LABEL).map(([k, v]) => [v, k]));
 function openEdit(e) {
   pEditing = true;
-  const c = e.contact, o = c?.organizations?.[0] || {}, lc = e.cards[e.cards.length - 1] || [];
+  const c = e.contact, pr = e.rows.find(r => r[8] || r[9]) || [], o = c?.organizations?.[0] || { name: pr[8], title: pr[9] }, lc = e.cards[e.cards.length - 1] || [];
   $('eName').value = e.name || ''; $('eNameEn').value = e.en || '';
   $('eCompany').value = o.name || lc[3] || ''; $('eDept').value = o.department || lc[4] || ''; $('eTitle').value = o.title || lc[5] || '';
   $('eAddr').value = c?.addresses?.[0]?.formattedValue || lc[8] || '';
@@ -888,7 +898,7 @@ $('btnPSave').onclick = async () => {
   const rn = e.contact?.resourceName || old[3] || '';
   const before = new Set(e.tags);
   const add = rn ? pTags.filter(g => !before.has(g)) : [], rem = rn ? [...before].filter(g => !pTags.includes(g)) : [];
-  const row = [pid, d.name, d.name_en, rn, rn ? tagNamesOf(pTags) : (old[4] || ''), d.note, old[6] || nowStr(), nowStr()];
+  const row = [pid, d.name, d.name_en, rn, rn ? tagNamesOf(pTags) : (old[4] || ''), d.note, old[6] || nowStr(), nowStr(), d.company, d.title];
   // 手機上的聯絡人資料先更新，畫面立刻反映
   if (e.contact) patchContact(e.contact, d, pTags);
   pEditing = false; $('pEdit').classList.add('hide'); $('pHead').classList.remove('hide');
@@ -1312,25 +1322,29 @@ function editMeeting(m) {
   renderDraft(); show('meet');
 }
 
-$('btnMeetSave').onclick = async () => {
-  collectMeet();
-  const m = mDraft.m, edit = mDraft.id === EDIT_ID;
-  if (!m.parts.length && !m.topic && !m.content.trim()) { status('至少要有對象、主題或內容', 2500); return; }
-  const mid = edit ? mDraft.editId : uid('M');
+// 會面排入上傳（表單存檔與文件辨識共用）
+async function queueMeeting(m, files, opt = {}) {
+  const edit = !!opt.edit, mid = opt.mid || uid('M');
   const pids = m.parts.map(p => (p.pid && D.people.some(r => r[0] === p.pid)) ? p.pid : ensurePid(p.key, p));
   const old = D.meets.find(r => r[0] === mid);
   const row = [mid, `${m.date} ${m.time}`, m.place, m.topic, m.content, m.summary, old?.[6] || '', m.dur, nowStr()];
   const ops = [...takePeopleOps(), { s: '會面', t: edit ? 'upsert' : 'append', ...(edit ? { row } : { rows: [row] }) },
     edit ? { s: '會面參與者', t: 'replaceWhere', col: 0, val: mid, rows: pids.map(p => [mid, p]) } : (pids.length ? { s: '會面參與者', t: 'append', rows: pids.map(p => [mid, p]) } : null),
-    ...(mDraft.removeAtts || []).map(id => ({ s: '附件', t: 'deleteWhere', val: id }))].filter(Boolean);
+    ...(opt.removeAtts || []).map(id => ({ s: '附件', t: 'deleteWhere', val: id }))].filter(Boolean);
   const mo = m.orgs || [];
   const newOrgs = mo.filter(o => o.row && !D.orgs.some(r => r[0] === o.gid)).map(o => o.row);
   if (newOrgs.length) ops.unshift({ s: '團體', t: 'append', rows: newOrgs });
   if (edit) ops.push({ s: '會面事項', t: 'replaceWhere', col: 0, val: mid, rows: mo.map(o => [mid, o.gid]) });
   else if (mo.length) ops.push({ s: '會面事項', t: 'append', rows: mo.map(o => [mid, o.gid]) });
-  const files = mDraft.files;
-  await DB.del('items', mDraft.id);
   await queue({ kind: 'meeting', mid, edit, m: JSON.parse(JSON.stringify(m)), files }, ops);
+}
+$('btnMeetSave').onclick = async () => {
+  collectMeet();
+  const m = mDraft.m, edit = mDraft.id === EDIT_ID;
+  if (!m.parts.length && !m.topic && !m.content.trim()) { status('至少要有對象、主題或內容', 2500); return; }
+  const files = mDraft.files, opt = { edit, mid: edit ? mDraft.editId : '', removeAtts: mDraft.removeAtts };
+  await DB.del('items', mDraft.id);
+  await queueMeeting(m, files, opt);
   await useDraft(NEW_ID);
   status(edit ? '已更新，背景同步到雲端' : '已存檔，背景上傳', 1500);
 };
@@ -1360,11 +1374,14 @@ async function saveMeeting(it) {
     it.fileIds = it.fileIds || [];
     for (let i = 0; i < it.files.length; i++) if (!it.fileIds[i]) {
       const f = it.files[i];
-      it.fileIds[i] = await upload(f.blob, `${m.date}_${title}_${f.name}`, fid, f.blob.type);
+      // 同一個檔案屬於多次會面時只上傳一次
+      const done = f.sid ? await DB.get('cache', 'up:' + f.sid).catch(() => null) : null;
+      it.fileIds[i] = done ? done.id : await upload(f.blob, `${m.date}_${title}_${f.name}`, fid, f.blob.type);
+      if (f.sid && !done) await DB.put('cache', { k: 'up:' + f.sid, id: it.fileIds[i], t: Date.now() });
       await DB.put('items', it);
     }
     await step(it, 'rowA', async () => {
-      const rows = it.files.map((f, i) => [uid('A'), it.mid, attType(f.blob.type), it.fileIds[i], '', f.name, '', nowStr()]);
+      const rows = it.files.map((f, i) => [uid('A'), it.mid, attType(f.blob.type), it.fileIds[i], String(f.text || '').slice(0, 45000), f.name, '', nowStr()]);
       await appendRows('附件', rows); D.atts.push(...rows); return true;
     });
   }
@@ -1425,6 +1442,228 @@ function renderRecentMeets() {
   for (const m of rows) box.append(meetEl(m));
 }
 
+/* ================= 文件、截圖 → 會面 ================= */
+const TRAY_ID = 'doc-tray', DOC_BATCH = 8, DUR_OPTS = [30, 60, 90, 120, 180];
+async function tray() { return (await DB.get('items', TRAY_ID)) || { id: TRAY_ID, kind: 'draft', status: 'draft', files: [] }; }
+async function addToTray(list) {
+  const t = await tray();
+  for (const f of list) {
+    if (f.type === 'application/pdf' && f.size > 4.5 * 1048576) { status(`「${f.name}」超過 4.5 MB，請先拆成較小的 PDF`, 4000); continue; }
+    t.files.push({ name: f.name || ('照片_' + nowHM().replace(':', '') + '.jpg'), blob: f });
+  }
+  await DB.put('items', t); refreshDocs();
+}
+$('dCam').onchange = e => { addToTray([...e.target.files]); e.target.value = ''; };
+$('dPick').onchange = e => { addToTray([...e.target.files]); e.target.value = ''; };
+$('btnDocGo').onclick = async () => {
+  const t = await tray(); if (!t.files.length) return;
+  for (let i = 0; i < t.files.length; i += DOC_BATCH)
+    await DB.put('items', { id: uid('D'), kind: 'docscan', status: 'scan-wait', created: Date.now() + i, files: t.files.slice(i, i + DOC_BATCH), cands: [] });
+  await DB.del('items', TRAY_ID);
+  status('已存到手機，背景辨識中，可以先做別的事', 2500);
+  refreshDocs(); pumpDocs();
+};
+const trayUrls = [];
+async function refreshDocs() {
+  const t = await tray(), its = await DB.all('items');
+  trayUrls.splice(0).forEach(u => URL.revokeObjectURL(u));
+  const box = $('dTray'); box.textContent = '';
+  t.files.forEach((f, i) => {
+    const x = el('button', { type: 'button', textContent: '✕', ariaLabel: '移除' + f.name });
+    x.onclick = async () => { t.files.splice(i, 1); await DB.put('items', t); refreshDocs(); };
+    let pv; if (/^image\//.test(f.blob.type)) { const u = URL.createObjectURL(f.blob); trayUrls.push(u); pv = el('img', { src: u, alt: f.name }); } else pv = el('span', { className: 'pdf', textContent: 'PDF' });
+    box.append(el('div', { className: 'trayitem' }, pv, el('span', { className: 'nm', textContent: f.name }), x));
+  });
+  $('btnDocGo').classList.toggle('hide', !t.files.length);
+  $('btnDocGo').textContent = `開始辨識（${t.files.length} 個檔案）`;
+  const ds = its.filter(i => i.kind === 'docscan');
+  const wait = ds.filter(i => i.status === 'scan-wait' || i.status === 'scan-run').length;
+  const rev = ds.filter(i => i.status === 'scan-review').reduce((a, i) => a + i.cands.length, 0);
+  const st = $('dStat'); st.textContent = '';
+  if (wait) st.append(el('span', { className: 'pill', textContent: `辨識中 ${wait} 批` + (token ? '' : '（等待登入）') }));
+  for (const d of ds.filter(i => i.status === 'scan-fail')) {
+    const b = el('span', { className: 'pill warn' }, `辨識失敗：${d.error || ''} `);
+    const r = el('button', { className: 'link', type: 'button', textContent: '重試' }); r.onclick = async () => { d.status = 'scan-wait'; await DB.put('items', d); refreshDocs(); pumpDocs(); };
+    const x = el('button', { className: 'link', type: 'button', textContent: '刪除' }); x.onclick = async () => { await DB.del('items', d.id); refreshDocs(); };
+    b.append(r, ' ', x); st.append(b);
+  }
+  $('btnDocs').classList.toggle('hide', !rev);
+  $('btnDocs').textContent = `確認辨識結果（${rev} 筆會面）`;
+  if (view === 'docs') renderDocs();
+}
+$('btnDocs').onclick = () => { show('docs'); renderDocs(); };
+
+let docBusy = false;
+async function pumpDocs() {
+  if (docBusy || !token || !AI_URL) return;
+  docBusy = true;
+  try {
+    for (;;) {
+      const d = (await DB.all('items')).filter(i => i.kind === 'docscan' && i.status === 'scan-wait').sort((a, b) => a.created - b.created)[0];
+      if (!d) break;
+      d.status = 'scan-run'; await DB.put('items', d); refreshDocs();
+      try { await scanDoc(d); }
+      catch (e) { d.status = e.login ? 'scan-wait' : 'scan-fail'; d.error = e.message; await DB.put('items', d); if (e.login) break; }
+      refreshDocs();
+    }
+  } finally { docBusy = false; }
+}
+async function scanDoc(d) {
+  const files = [];
+  for (const f of d.files) {
+    if (/^image\//.test(f.blob.type)) { const p = await loadPhoto(f.blob); files.push({ name: f.name, mediaType: 'image/jpeg', data: p.b64 }); }
+    else files.push({ name: f.name, mediaType: 'application/pdf', data: await toB64(f.blob) });
+  }
+  const r = await ai('scanDocs', { files, today: today() });
+  d.texts = []; for (const t of r.transcripts || []) if (t.file >= 1 && t.file <= d.files.length) d.texts[t.file - 1] = t.text;
+  d.cands = (r.meetings || []).map(mt => {
+    let fi = (mt.files || []).map(i => i - 1).filter(i => i >= 0 && i < d.files.length);
+    if (!fi.length) fi = d.files.map((_, i) => i);
+    const dur = DUR_OPTS.reduce((a, b) => Math.abs(b - (mt.duration_min || 60)) < Math.abs(a - (mt.duration_min || 60)) ? b : a, 60);
+    return { id: uid('K'), files: fi, type: mt.doc_type, date: mt.date || '', time: mt.time || '', dur: String(dur), place: mt.place || '', topic: mt.topic || '',
+      summary: mt.summary || '', cal: !!mt.date && mt.date >= today(),
+      people: (mt.people || []).filter(p => p.name).map(p => Object.assign({}, p, { pick: matchPerson(p.name) })),
+      matters: (mt.matters || []).filter(x => x.name).map(x => Object.assign({}, x, { pick: matchOrg(x) })) };
+  });
+  d.model = r.model; d.status = d.cands.length ? 'scan-review' : 'scan-fail';
+  if (!d.cands.length) d.error = '檔案中找不到會面或案件';
+  await DB.put('items', d);
+  if (d.cands.length) status(`辨識完成：${d.cands.length} 筆會面待確認`, 2500);
+}
+function personChoices(name) {
+  const q = norm(name); if (!q) return [];
+  const all = [...ents.values()].filter(e => e.name);
+  const exact = all.filter(e => norm(e.name) === q);
+  const part = q.length >= 2 ? all.filter(e => !exact.includes(e) && (norm(e.name).includes(q) || q.includes(norm(e.name)) && norm(e.name).length >= 2)).slice(0, 4) : [];
+  return [...exact, ...part];
+}
+function matchPerson(name) { const ex = personChoices(name).filter(e => norm(e.name) === norm(name)); return ex.length ? ex[0].key : 'new'; }
+function orgChoices(x) {
+  const q = norm(x.name), cn = norm(x.case_no);
+  return [...orgs.values()].filter(g => norm(g.name) === q || (cn.length >= 4 && norm(g.name + g.note).includes(cn)) || (q.length >= 4 && (norm(g.name).includes(q) || q.includes(norm(g.name))))).slice(0, 5);
+}
+function matchOrg(x) { const c = orgChoices(x); return c.length ? c[0].id : 'new'; }
+
+const docUrls = [];
+let docSaveT;
+function saveDocSoon(d) { clearTimeout(docSaveT); docSaveT = setTimeout(() => DB.put('items', d), 400); }
+async function renderDocs() {
+  docUrls.splice(0).forEach(u => URL.revokeObjectURL(u));
+  const box = $('docList'); box.textContent = '';
+  const ds = (await DB.all('items')).filter(i => i.kind === 'docscan' && i.status === 'scan-review' && i.cands.length).sort((a, b) => a.created - b.created);
+  const total = ds.reduce((a, d) => a + d.cands.length, 0);
+  $('docCount').textContent = total ? `共 ${total} 筆，請核對後存檔。存檔後在背景上傳。` : '';
+  if (!total) { show('meet'); status('辨識結果都已處理完畢', 2000); return; }
+  for (const d of ds) {
+    const urls = d.files.map(f => { if (!/^image\//.test(f.blob.type)) return ''; const u = URL.createObjectURL(f.blob); docUrls.push(u); return u; });
+    for (const c of d.cands) box.append(candCard(d, c, urls));
+  }
+}
+function candCard(d, c, urls) {
+  const save = () => saveDocSoon(d);
+  const inp = (label, type, key, extra) => { const i = el('input', Object.assign({ type, value: c[key] || '' }, extra || {})); i.oninput = () => { c[key] = i.value; save(); }; return el('label', { className: 'f' }, label, i); };
+  const card = el('div', { className: 'card' });
+  card.append(el('div', { className: 'row', style: 'margin:0' }, el('span', { className: 'pill', textContent: c.type || '文件' }), el('span', { className: 'mute', textContent: '來源：' + c.files.map(i => '檔案 ' + (i + 1)).join('、') })));
+  const th = el('div', { className: 'thumbs', style: 'margin-top:8px' });
+  for (const i of c.files) { const f = d.files[i]; if (urls[i]) { const im = el('img', { className: 'thumb', src: urls[i], alt: f.name }); im.onclick = () => { $('vName').textContent = f.name; $('vDrive').removeAttribute('href'); $('vImg').src = urls[i]; $('vImg').classList.remove('hide'); $('vMsg').textContent = ''; $('viewer').classList.remove('hide'); }; th.append(im); } else th.append(el('span', { className: 'pill', textContent: 'PDF：' + f.name })); }
+  card.append(th);
+  const dur = el('select'); for (const v of DUR_OPTS) dur.append(el('option', { value: String(v), textContent: v < 60 ? v + ' 分' : (v / 60) + ' 小時', selected: String(v) === c.dur })); dur.onchange = () => { c.dur = dur.value; save(); };
+  card.append(el('div', { className: 'three' }, inp('日期', 'date', 'date'), inp('時間', 'time', 'time'), el('label', { className: 'f' }, '時長', dur)));
+  if (!c.date) card.append(el('p', { className: 'mute', style: 'margin:4px 0 0', textContent: '文件上沒有日期；不填會用今天。' }));
+  card.append(inp('地點', 'text', 'place'), inp('主題', 'text', 'topic'));
+  // 對象
+  card.append(el('div', { className: 'f', textContent: '對象（找不到的人只記在 App，不建 Google 聯絡人）' }));
+  for (const p of c.people) {
+    const s = el('select', { ariaLabel: p.name + ' 對應的人' });
+    for (const e of personChoices(p.name)) s.append(el('option', { value: e.key, textContent: `${e.name}${e.org ? '（' + e.org + '）' : ''}`, selected: p.pick === e.key }));
+    s.append(el('option', { value: 'new', textContent: '新人物（只記在 App）', selected: p.pick === 'new' }), el('option', { value: 'skip', textContent: '略過', selected: p.pick === 'skip' }));
+    s.onchange = () => { p.pick = s.value; save(); };
+    const n = el('input', { type: 'text', value: p.name, ariaLabel: '姓名' }); n.oninput = () => { p.name = n.value; save(); };
+    card.append(el('div', { className: 'pmap' }, el('div', {}, n, el('span', { className: 'mute', textContent: [p.role, p.org, p.title].filter(Boolean).join('・') })), s));
+  }
+  if (!c.people.length) card.append(el('p', { className: 'mute', style: 'margin:4px 0', textContent: '沒有讀到對象，可存檔後再編輯補上。' }));
+  // 相關事項
+  card.append(el('div', { className: 'f', textContent: '相關事項' }));
+  for (const x of c.matters) {
+    const s = el('select', { ariaLabel: x.name + ' 對應的事項' });
+    for (const g of orgChoices(x)) s.append(el('option', { value: g.id, textContent: `${g.name}（${g.type}）`, selected: x.pick === g.id }));
+    s.append(el('option', { value: 'new', textContent: '建立新事項', selected: x.pick === 'new' }), el('option', { value: 'skip', textContent: '略過', selected: x.pick === 'skip' }));
+    s.onchange = () => { x.pick = s.value; save(); };
+    const n = el('input', { type: 'text', value: x.name, ariaLabel: '事項名稱' }); n.oninput = () => { x.name = n.value; save(); };
+    card.append(el('div', { className: 'pmap' }, el('div', {}, n, el('span', { className: 'mute', textContent: x.case_no ? '案號／文號：' + x.case_no : '' })), s));
+  }
+  if (!c.matters.length) card.append(el('p', { className: 'mute', style: 'margin:4px 0', textContent: '沒有讀到相關事項。' }));
+  const sm = el('textarea', { value: c.summary, style: 'min-height:140px' }); sm.oninput = () => { c.summary = sm.value; save(); };
+  card.append(el('label', { className: 'f' }, '重點摘要', sm));
+  const cb = el('input', { type: 'checkbox', checked: c.cal, style: 'width:20px;height:20px' }); cb.onchange = () => { c.cal = cb.checked; save(); };
+  card.append(el('label', { className: 'row', style: 'gap:8px' }, cb, ' 同步到 Google 日曆'));
+  const r = el('div', { className: 'row', style: 'margin-top:12px' });
+  const b1 = el('button', { type: 'button', className: 'grow', textContent: '存檔' }); b1.onclick = async () => { await saveCand(d, c, new Map()); renderDocs(); refreshDocs(); status('已存檔，背景上傳', 1500); };
+  const b2 = el('button', { type: 'button', className: 'ghost', textContent: '到表單編輯' }); b2.onclick = () => candToForm(d, c);
+  const b3 = el('button', { type: 'button', className: 'ghost', textContent: '刪除' }); b3.onclick = async () => { if (!confirmInline(b3, '確定？')) return; await dropCand(d, c); renderDocs(); refreshDocs(); };
+  r.append(b1, b2, b3); card.append(r);
+  return card;
+}
+// 把辨識結果轉成會面資料；同一批存檔時，同名的新人物、新事項只建立一次
+function candToMeeting(d, c, made) {
+  const parts = [];
+  for (const p of c.people) {
+    if (p.pick === 'skip' || !p.name.trim()) continue;
+    let key = p.pick;
+    if (key === 'new') {
+      key = made.get('p:' + norm(p.name));
+      if (!key) { const ex = [...ents.values()].filter(e => !e.contact && norm(e.name) === norm(p.name)); key = ex.length === 1 ? ex[0].key : newAppPerson(p.name.trim(), p.org, p.title, p.role ? '角色：' + p.role : ''); made.set('p:' + norm(p.name), key); }
+    }
+    const e = ents.get(key); if (!e || parts.some(q => q.key === key)) continue;
+    parts.push({ key, name: e.name, contact: e.contact?.resourceName || '', pid: e.pids[0] || '' });
+  }
+  const mo = [];
+  for (const x of c.matters) {
+    if (x.pick === 'skip' || !x.name.trim()) continue;
+    if (x.pick === 'new') {
+      let o = made.get('o:' + norm(x.name));
+      if (!o) { const n = newOrg(x.name, x.type === '單位' ? '單位' : x.type === '委員會／小組' ? '委員會／小組' : '專案／事件'); if (x.case_no) n.op.rows[0][3] = '案號／文號：' + x.case_no; o = { gid: n.id, name: x.name.trim(), row: n.op.rows[0] }; made.set('o:' + norm(x.name), o); }
+      if (!mo.some(q => q.gid === o.gid)) mo.push(o);
+    } else { const g = orgs.get(x.pick); if (g && !mo.some(q => q.gid === g.id)) mo.push({ gid: g.id, name: g.name }); }
+  }
+  const m = { date: c.date || today(), time: c.time || '09:00', dur: c.dur || '60', place: c.place, topic: c.topic, content: '', summary: c.summary, parts, orgs: mo, cal: c.cal };
+  const files = c.files.map(i => ({ name: d.files[i].name, blob: d.files[i].blob, sid: d.id + ':' + i, text: d.texts?.[i] || '' }));
+  return { m, files };
+}
+async function dropCand(d, c) {
+  d.cands = d.cands.filter(x => x.id !== c.id);
+  if (d.cands.length) await DB.put('items', d); else await DB.del('items', d.id);
+}
+async function saveCand(d, c, made) {
+  const { m, files } = candToMeeting(d, c, made);
+  await queueMeeting(m, files);
+  await dropCand(d, c);
+}
+$('btnDocAll').onclick = async () => {
+  if (!confirmInline($('btnDocAll'), '確定全部存檔？')) return;
+  const made = new Map();
+  const ds = (await DB.all('items')).filter(i => i.kind === 'docscan' && i.status === 'scan-review');
+  let n = 0;
+  for (const d of ds) for (const c of [...d.cands]) { await saveCand(d, c, made); n++; }
+  status(`已存檔 ${n} 筆，背景上傳`, 2000); refreshDocs(); renderDocs();
+};
+async function candToForm(d, c) {
+  const cur0 = await DB.get('items', NEW_ID);
+  if (cur0 && (cur0.m.topic || cur0.m.content.trim() || cur0.m.parts.length || cur0.files.length)) { status('會面表單裡還有未存檔的內容，請先存檔或清空', 3500); return; }
+  const { m, files } = candToMeeting(d, c, new Map());
+  // 新建的人物、事項先排入上傳，表單才能引用
+  const ops = takePeopleOps();
+  const newOrgs = m.orgs.filter(o => o.row).map(o => o.row);
+  if (newOrgs.length) ops.push({ s: '團體', t: 'append', rows: newOrgs });
+  m.orgs = m.orgs.map(o => ({ gid: o.gid, name: o.name }));
+  if (ops.length) await queueOps(ops);
+  mDraft = { id: NEW_ID, kind: 'draft', status: 'draft', m, files };
+  await DB.put('items', mDraft);
+  try { localStorage.setItem('activeDraft', NEW_ID); } catch (e) {}
+  await dropCand(d, c);
+  renderDraft(); show('meet');
+}
+
 /* ================= 查詢 ================= */
 function fillTagSelect() {
   const s = $('sTag'), v = s.value; s.textContent = ''; s.append(el('option', { value: '', textContent: '全部' }));
@@ -1467,8 +1706,8 @@ function runSearch() {
     let snip = null, hit = !q;
     if (q) {
       if (e.text.includes(q) || (qd.length >= 4 && e.phones.some(p => p.includes(qd)))) hit = true;
-      const mm = ms.find(m => norm([m[2], m[3], m[4], m[5], ...meetOrgNames(m[0])].join(' ')).includes(q));
-      if (mm) { hit = true; const r = raw.toLowerCase(); const src = [mm[5], mm[4], mm[3], mm[2]].find(x => String(x || '').toLowerCase().includes(r)) || mm[5] || mm[4] || mm[3]; snip = el('span', { className: 'snip' }, `${String(mm[1]).slice(0, 10)}：`, hl(src, raw)); }
+      const mm = ms.find(m => norm([m[2], m[3], m[4], m[5], ...meetOrgNames(m[0]), ...D.atts.filter(a => a[1] === m[0]).map(a => a[4])].join(' ')).includes(q));
+      if (mm) { hit = true; const r = raw.toLowerCase(); const src = [mm[5], mm[4], mm[3], mm[2], ...D.atts.filter(a => a[1] === mm[0]).map(a => a[4])].find(x => String(x || '').toLowerCase().includes(r)) || mm[5] || mm[4] || mm[3]; snip = el('span', { className: 'snip' }, `${String(mm[1]).slice(0, 10)}：`, hl(src, raw)); }
     }
     if (!hit) continue;
     out.push({ e, snip, last: ms.reduce((a, m) => (m[1] > a ? m[1] : a), '') });
@@ -1522,7 +1761,10 @@ async function boot() {
   document.head.append(s);
   // 中斷的辨識、上傳改回待處理
   for (const p of await DB.all('photos')) if (p.status === 'scanning') { p.status = 'pending'; await DB.put('photos', p); }
-  for (const i of await DB.all('items')) if (i.status === 'saving') { i.status = 'queued'; await DB.put('items', i); }
+  for (const i of await DB.all('items')) {
+    if (i.status === 'saving') { i.status = 'queued'; await DB.put('items', i); }
+    if (i.status === 'scan-run') { i.status = 'scan-wait'; await DB.put('items', i); }
+  }
   let ad = NEW_ID; try { ad = localStorage.getItem('activeDraft') || NEW_ID; } catch (e) {}
   await useDraft(ad);
   loadToken();

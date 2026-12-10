@@ -29,6 +29,9 @@ function doPost(e) {
     if (body.action === 'scanCard') {
       return json_({ ok: true, result: scanCard_(body.image, body.mode) });
     }
+    if (body.action === 'scanDocs') {
+      return json_({ ok: true, result: scanDocs_(body.files, body.today) });
+    }
     if (body.action === 'summarize') {
       return json_({ ok: true, result: summarize_(body.text, body.context, body.files) });
     }
@@ -198,6 +201,109 @@ function summarize_(text, context, files) {
       .map(function (b) { return b.text; }).join('').trim(),
     usage: data.usage
   };
+}
+
+/* ---------- 文件、截圖 → 會面紀錄 ---------- */
+
+const DOC_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['meetings', 'transcripts'],
+  properties: {
+    meetings: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['files', 'doc_type', 'date', 'time', 'duration_min', 'place', 'topic', 'people', 'matters', 'summary'],
+        properties: {
+          files: { type: 'array', items: { type: 'integer' } },
+          doc_type: { type: 'string', enum: ['公文', '會議資料', '簽到表', 'LINE訊息', '陳情案件', '其他'] },
+          date: { type: 'string' },
+          time: { type: 'string' },
+          duration_min: { type: 'integer' },
+          place: { type: 'string' },
+          topic: { type: 'string' },
+          people: {
+            type: 'array',
+            items: {
+              type: 'object', additionalProperties: false, required: ['name', 'org', 'title', 'role'],
+              properties: { name: { type: 'string' }, org: { type: 'string' }, title: { type: 'string' },
+                role: { type: 'string', enum: ['陳情人', '民意代表', '議員助理', '長官', '承辦', '出席', '其他'] } }
+            }
+          },
+          matters: {
+            type: 'array',
+            items: {
+              type: 'object', additionalProperties: false, required: ['name', 'type', 'case_no'],
+              properties: { name: { type: 'string' }, case_no: { type: 'string' },
+                type: { type: 'string', enum: ['專案／事件', '單位', '委員會／小組', '其他'] } }
+            }
+          },
+          summary: { type: 'string' }
+        }
+      }
+    },
+    transcripts: {
+      type: 'array',
+      items: { type: 'object', additionalProperties: false, required: ['file', 'text'],
+        properties: { file: { type: 'integer' }, text: { type: 'string' } } }
+    }
+  }
+};
+
+const DOC_PROMPT = [
+  '使用者是都市發展局的承辦人員，用這些檔案建立「會面紀錄」。檔案可能是：',
+  '・公文（來文、簽、會簽、開會通知單），注意發文字號、主旨、說明、會議時間地點、出席單位與人員、期限。',
+  '・會議資料（議程、簽到表、會議紀錄、簡報）。',
+  '・LINE 對話截圖或轉傳的訊息、照片、PDF。常見情境：民眾違規被通知陳述意見或被開單後，',
+  '  向議員服務處陳情，議員或助理要求都發局派員到服務處或議員研究室協助討論；',
+  '  或長官要求到他辦公室討論某個個案或公文的會商會議。',
+  '',
+  '請找出檔案中的每一次「會面」（已發生或已約定的會議、會商、會勘、陳情說明、拜訪），一次會面一筆：',
+  '・一個檔案可能有多次會面，一次會面也可能跨多個檔案；files 填相關檔案的編號（從 1 起算）。',
+  '・如果某個檔案沒有明確的會面，但內容是一個需要處理的案件，仍建立一筆，日期時間留空字串，讓使用者補。',
+  '・date 用西元 YYYY-MM-DD（民國年加 1911；訊息只有月日時，依今天日期推斷年份）；time 用 24 小時 HH:MM；不知道就空字串。',
+  '・duration_min：寫明的時長或起訖時間換算，不知道填 0。',
+  '・place：會面地點（例如某議員服務處、研究室、某長官辦公室、會議室、現場地址）。',
+  '・topic：一句話主題，例如「林議員服務處陳情：王○○違規使用案」「副市長室會商：某公文」。',
+  '・people：會面的對象，不含使用者本人。name 只放姓名（不含職稱）；看不出姓名只有職稱時，name 放職稱加單位，例如「林議員助理」。',
+  '  role：陳情人、民意代表、議員助理、長官、承辦、出席、其他。',
+  '・matters：相關的案件或專案，name 用簡短好辨識的名稱（例如「王○○違規使用陳情案」），case_no 放文號、案號、地號或罰單號，沒有就空字串。',
+  '・summary：繁體中文，格式：',
+  '  重點（・開頭，3～6 點）',
+  '  人：…  事：…  時：…  地：…  物：…（沒有的省略）',
+  '  待辦：誰在何時要做什麼（・開頭）',
+  '',
+  'transcripts：每個檔案一筆，逐字轉出檔案上的文字（LINE 對話保留「發話者：內容」與時間），',
+  '每個檔案最多約 1500 字，超過時保留最重要的部分。',
+  '看不清楚的字不要猜，用「○」代替。不要加入檔案中沒有的資訊。'
+].join('\n');
+
+function scanDocs_(files, today) {
+  files = (files || []).filter(function (f) { return f && f.data; }).slice(0, 8);
+  if (!files.length) throw new Error('no_image');
+  const content = [];
+  files.forEach(function (f, i) {
+    content.push({ type: 'text', text: '【檔案 ' + (i + 1) + '：' + (f.name || '') + '】' });
+    if (f.mediaType === 'application/pdf') {
+      content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.data } });
+    } else {
+      content.push({ type: 'image', source: { type: 'base64', media_type: f.mediaType || 'image/jpeg', data: f.data } });
+    }
+  });
+  content.push({ type: 'text', text: '今天是 ' + (today || '') + '。\n' + DOC_PROMPT });
+  const data = callClaude_({
+    model: model_(),
+    max_tokens: 16000,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: DOC_SCHEMA } },
+    messages: [{ role: 'user', content: content }]
+  });
+  if (data.stop_reason === 'refusal') throw new Error('ai_refused');
+  if (data.stop_reason === 'max_tokens') throw new Error('ai_truncated');
+  const text = (data.content || []).filter(function (b) { return b.type === 'text'; })
+    .map(function (b) { return b.text; }).join('');
+  const parsed = JSON.parse(text);
+  parsed.usage = data.usage;
+  parsed.model = data.model;
+  return parsed;
 }
 
 function callClaude_(req) {
