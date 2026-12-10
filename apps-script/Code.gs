@@ -11,6 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
+const SCRIPT_VERSION = '2.4.1';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -24,7 +25,7 @@ function doPost(e) {
   try {
     const who = verify_(body.token);
     if (body.action === 'ping') {
-      return json_({ ok: true, email: who, model: model_(), keySet: !!prop_('ANTHROPIC_API_KEY') });
+      return json_({ ok: true, email: who, model: model_(), keySet: !!prop_('ANTHROPIC_API_KEY'), version: SCRIPT_VERSION });
     }
     if (body.action === 'scanCard') {
       return json_({ ok: true, result: scanCard_(body.image, body.mode) });
@@ -35,7 +36,7 @@ function doPost(e) {
     if (body.action === 'summarize') {
       return json_({ ok: true, result: summarize_(body.text, body.context, body.files) });
     }
-    return json_({ ok: false, error: 'unknown_action' });
+    return json_({ ok: false, error: 'unknown_action', version: SCRIPT_VERSION });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
   }
@@ -274,6 +275,9 @@ const DOC_PROMPT = [
   '',
   'transcripts：每個檔案一筆，逐字轉出檔案上的文字（LINE 對話保留「發話者：內容」與時間），',
   '每個檔案最多約 1500 字，超過時保留最重要的部分。',
+  '同一個案件的不同檔案（例如 LINE 對話與相關公文）要歸到同一個 matter，並把公文的文號、地址、當事人一併寫進該次會面的 summary。',
+  '公文上的期限（例如陳述意見期限、改善期限）寫進「待辦」並註明日期。',
+  '檢查日期合理性：日期是週六、週日或國定假日，或與對話內容矛盾（例如有人質疑時間寫錯），在 summary 第一行寫「⚠ 待確認：」說明原因。',
   '看不清楚的字不要猜，用「○」代替。不要加入檔案中沒有的資訊。'
 ].join('\n');
 
