@@ -486,6 +486,7 @@ async function ai(action, extra) {
   if (!j.ok) {
     if (j.error === 'token_invalid' || j.error === 'not_signed_in') { dropToken(); throw loginErr(); }
     const m = { not_owner: '這個帳號沒有使用權限', wrong_app: '用戶端 ID 不符', script_not_configured: 'Apps Script 指令碼屬性尚未設定完整', api_key_missing: 'Apps Script 尚未設定 Claude API 金鑰', ai_refused: 'AI 拒絕處理', ai_truncated: 'AI 回應過長被截斷', unknown_action: 'Apps Script 尚未更新：請貼上新版 Code.gs，並在「管理部署作業」把版本改成「新版本」後部署', no_text: '沒有內容可以整理' }[j.error];
+    if (!m && /web.?search/i.test(j.error) && /not enabled|disabled/i.test(j.error)) throw new Error('Claude 組織的網路搜尋被關閉了：請到 platform.claude.com/settings/capabilities 開啟');
     throw new Error(m || ('AI 錯誤：' + j.error));
   }
   return j.result;
