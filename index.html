@@ -100,6 +100,18 @@ a{color:var(--brand)}
 .thumb{width:76px;height:76px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;flex:none}
 .phead{display:flex;gap:12px;align-items:flex-start}
 .phead .thumb{width:96px;height:64px}
+.webbox{margin-top:14px;padding:10px;border:1px dashed var(--line,#ccc);border-radius:10px}
+.web .lv{display:inline-block;border-radius:6px;padding:1px 8px;font-size:13px;background:var(--bg);margin-right:6px}
+.web .lv.low{color:var(--bad);font-weight:600}
+.web ul{margin:6px 0;padding-left:20px}
+.web li{margin:4px 0}
+.cvrow{display:flex;gap:6px;margin-top:6px}
+.cvrow input{margin:0}
+.cvrow input:first-child{width:7.5em;flex:none}
+.cvrow input:nth-child(2){flex:1}
+.cv .p{color:var(--mute);display:inline-block;min-width:6.5em}
+label.chk{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:14px}
+label.chk input{width:auto;margin:0}
 .note{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg);font-size:14px}
 .item.gone b,.item.gone a{text-decoration:line-through;opacity:.6}
 .viewer{position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:30;display:flex;flex-direction:column}
@@ -174,6 +186,11 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
         <label class="f">地址<input type="text" id="fAddr" autocomplete="off"></label>
         <label class="f">網址<input type="url" id="fWeb" autocomplete="off"></label>
         <label class="f">備註<textarea id="fNote"></textarea></label>
+        <div class="webbox">
+          <div class="row" style="margin:0"><button class="ghost small" type="button" id="btnRvWeb">從網路蒐集此人資訊</button><span class="mute" id="rvWebSt"></span></div>
+          <div id="rvWeb"></div>
+          <label class="chk hide" id="rvWebCvWrap"><input type="checkbox" id="rvWebCv" checked> 存檔時把查到的學經歷寫入履歷（之後可在人物頁修改）</label>
+        </div>
         <div class="f">標籤</div>
         <div class="tags" id="fTags" style="margin-top:6px"></div>
         <div class="row" style="margin-top:8px"><input type="text" id="newTag" placeholder="新增標籤" style="flex:1;margin:0"><button class="ghost small" type="button" id="btnNewTag">建立</button></div>
@@ -286,6 +303,21 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       <div id="eTagsWrap"><div class="f">標籤</div><div class="tags" id="eTags" style="margin-top:6px"></div></div>
       <div class="row" style="margin-top:16px"><button type="button" id="btnPSave" class="grow">儲存</button><button class="ghost" type="button" id="btnPCancel">取消</button></div>
       <p class="mute" style="margin:8px 0 0">會同步更新 Google 聯絡人。</p>
+    </div>
+    <div class="card">
+      <div class="row" style="margin:0"><h2 class="grow" style="margin:0">個人履歷</h2><button class="ghost small" type="button" id="btnCvEdit">編輯</button></div>
+      <div id="pCv"></div>
+      <div id="pCvEdit" class="hide">
+        <div class="f">學歷（期間、學校與系所學位）</div><div id="cvEdu"></div>
+        <button class="ghost small" type="button" id="addCvEdu" style="margin-top:6px">＋ 學歷</button>
+        <div class="f">經歷（期間、單位與職稱）</div><div id="cvExp"></div>
+        <button class="ghost small" type="button" id="addCvExp" style="margin-top:6px">＋ 經歷</button>
+        <div class="row" style="margin-top:14px"><button type="button" id="btnCvSave" class="grow">儲存履歷</button><button class="ghost" type="button" id="btnCvCancel">取消</button></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin:0"><h2 class="grow" style="margin:0">網路蒐集資訊</h2><button class="small" type="button" id="btnWeb">查最新資訊</button></div>
+      <div id="pWeb"></div>
     </div>
     <div class="card">
       <h2>相關人物</h2>

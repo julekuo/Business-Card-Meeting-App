@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.4.1';
+const SCRIPT_VERSION = '2.5.0';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -35,6 +35,9 @@ function doPost(e) {
     }
     if (body.action === 'summarize') {
       return json_({ ok: true, result: summarize_(body.text, body.context, body.files) });
+    }
+    if (body.action === 'research') {
+      return json_({ ok: true, result: research_(body.person || {}, body.today) });
     }
     return json_({ ok: false, error: 'unknown_action', version: SCRIPT_VERSION });
   } catch (err) {
@@ -308,6 +311,122 @@ function scanDocs_(files, today) {
   parsed.usage = data.usage;
   parsed.model = data.model;
   return parsed;
+}
+
+/* ---------- 網路蒐集人物資訊 ---------- */
+
+const WEB_PROMPT = [
+  '請用網路搜尋，查這個人目前公開的職務與近況，並整理學歷、經歷。',
+  '這是公務聯繫用的名片與人脈紀錄（使用者是臺中市政府都市發展局同仁），對象多為議員、議員助理、公務員、建築師、技師、業者、學者等。',
+  '規則：',
+  '1. 先確認是不是同一個人：比對姓名與單位、職稱。同名的人很多，對不上就說「可能不是同一人」，不要把別人的資料算進來。',
+  '2. 只蒐集與公開職務、專業相關的資訊：現職、職務異動、學歷、經歷、專長、公開發言、新聞報導、得獎、著作、所屬單位的公開資訊。',
+  '   不要蒐集住家地址、私人電話、家人、健康、財務、身分證字號等私人資料。',
+  '3. 「最新資訊」以近兩年為主，最新的在前，每則都要有日期（不確定就寫大約年月）與來源網址。',
+  '4. 只寫搜尋結果裡看得到的內容，不要推測；不確定的加註「待確認」。',
+  '5. 全部用繁體中文；人名、單位名照原文。'
+].join('\n');
+
+const WEB_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['match', 'match_note', 'summary', 'current', 'news', 'education', 'experience', 'sources'],
+  properties: {
+    match: { type: 'string', enum: ['高', '中', '低', '查無資料'] },
+    match_note: { type: 'string' },
+    summary: { type: 'string' },
+    current: { type: 'string' },
+    news: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['date', 'title', 'text', 'url'],
+        properties: { date: { type: 'string' }, title: { type: 'string' }, text: { type: 'string' }, url: { type: 'string' } }
+      }
+    },
+    education: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['period', 'text'],
+        properties: { period: { type: 'string' }, text: { type: 'string' } }
+      }
+    },
+    experience: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['period', 'text'],
+        properties: { period: { type: 'string' }, text: { type: 'string' } }
+      }
+    },
+    sources: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['title', 'url'],
+        properties: { title: { type: 'string' }, url: { type: 'string' } }
+      }
+    }
+  }
+};
+
+function research_(p, today) {
+  const name = String(p.name || p.name_en || '').trim();
+  if (!name) throw new Error('no_name');
+  const who = [
+    '姓名：' + name + (p.name_en && p.name_en !== name ? '（' + p.name_en + '）' : ''),
+    p.org ? '單位：' + p.org : '',
+    p.title ? '職稱：' + p.title : '',
+    p.hints ? '其他線索：' + String(p.hints).slice(0, 1000) : '',
+    p.known ? '已知學經歷：\n' + String(p.known).slice(0, 2000) : '',
+    p.last ? '上次查詢（' + (p.lastAt || '') + '）摘要：' + String(p.last).slice(0, 1000) + '\n這次請著重上次之後的新消息。' : ''
+  ].filter(function (x) { return x; }).join('\n');
+  const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 5,
+    user_location: { type: 'approximate', country: 'TW', timezone: 'Asia/Taipei' } }];
+  const messages = [{ role: 'user', content: '今天是 ' + (today || '') + '。\n' + WEB_PROMPT + '\n\n查詢對象：\n' + who +
+    '\n\n請先搜尋，再用條列寫出你找到的內容，每點附上來源網址。' }];
+  // 第一步：讓 Claude 搜尋並寫出整理（伺服器端工具，可能要接續 pause_turn）
+  let data, found = [], notes = [], searches = 0;
+  for (let i = 0; i < 4; i++) {
+    data = callClaude_({ model: model_(), max_tokens: 8000, output_config: { effort: 'low' }, tools: tools, messages: messages });
+    const st = data.usage && data.usage.server_tool_use;
+    searches += (st && st.web_search_requests) || 0;
+    (data.content || []).forEach(function (b) {
+      if (b.type === 'text') notes.push(b.text);
+      if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) {
+        b.content.forEach(function (r) { if (r.url) found.push({ title: r.title || '', url: r.url, age: r.page_age || '' }); });
+      }
+    });
+    if (data.stop_reason !== 'pause_turn') break;
+    messages.push({ role: 'assistant', content: data.content });
+  }
+  if (data.stop_reason === 'refusal') throw new Error('ai_refused');
+  const seen = {};
+  found = found.filter(function (r) { if (seen[r.url]) return false; seen[r.url] = 1; return true; }).slice(0, 40);
+  // 第二步：整理成固定格式（不用工具，只用上一步的內容）
+  const data2 = callClaude_({
+    model: model_(), max_tokens: 6000,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: WEB_SCHEMA } },
+    messages: [{ role: 'user', content: '今天是 ' + (today || '') + '。以下是針對這個人的網路搜尋整理，請轉成指定格式。\n' +
+      '查詢對象：\n' + who + '\n\n搜尋整理：\n' + notes.join('\n').slice(0, 20000) +
+      '\n\n可用的來源網址（url 只能從這裡選，沒有就留空）：\n' +
+      found.map(function (r) { return '- ' + r.title + ' ' + r.url + (r.age ? '（' + r.age + '）' : ''); }).join('\n') +
+      '\n\n欄位說明：match 是查到的資料與查詢對象為同一人的把握；match_note 說明依據或疑點；summary 三到五句話的人物概述；' +
+      'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 寫年份區間，例如「2018–2022」或「2020 起」，不知道就留空；最新在前）；' +
+      'sources 主要參考來源（最多 8 個）。查無資料時 match 填「查無資料」，其他欄位留空。' }]
+  });
+  if (data2.stop_reason === 'refusal') throw new Error('ai_refused');
+  if (data2.stop_reason === 'max_tokens') throw new Error('ai_truncated');
+  const out = JSON.parse((data2.content || []).filter(function (b) { return b.type === 'text'; })
+    .map(function (b) { return b.text; }).join(''));
+  // 只保留真的出現在搜尋結果裡的網址
+  const ok = {}; found.forEach(function (r) { ok[r.url] = 1; });
+  out.news.forEach(function (n) { if (!ok[n.url]) n.url = ''; });
+  out.sources = out.sources.filter(function (s) { return ok[s.url]; });
+  out.model = data2.model;
+  out.searches = searches;
+  return out;
 }
 
 function callClaude_(req) {
