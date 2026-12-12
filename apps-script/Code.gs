@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.6.0';
+const SCRIPT_VERSION = '2.6.1';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -356,6 +356,7 @@ const WEB_PROMPT = [
   '1. 先確認是不是同一個人：比對姓名與單位、職稱。同名的人很多，對不上就說「可能不是同一人」，不要把別人的資料算進來。',
   '2. 只蒐集與公開職務、專業相關的資訊：現職、職務異動、學歷、經歷、專長、公開發言、新聞報導、得獎、著作、所屬單位的公開資訊。',
   '   不要蒐集住家地址、私人電話、家人、健康、財務、身分證字號等私人資料。',
+  '   聯絡方式只收公開的公務聯絡資訊：辦公室、服務處、公司的電話、傳真、公務 Email、辦公地址、官方網站。',
   '3. 「最新資訊」以近兩年為主，最新的在前，每則都要有日期（不確定就寫大約年月）與來源網址。',
   '4. 只寫搜尋結果裡看得到的內容，不要推測；不確定的加註「待確認」。',
   '5. 生日：只採用官方簡介、議會或機關網站、維基百科、正式報導等公開來源明載的出生日期（只有年份就只寫年份），並記下來源網址；找不到就留空，不要推算。',
@@ -372,6 +373,23 @@ const WEB_SCHEMA = {
     name: { type: 'string' },
     org: { type: 'string' },
     title: { type: 'string' },
+    contact: {
+      type: 'object', additionalProperties: false,
+      required: ['phones', 'emails', 'address', 'website'],
+      properties: {
+        phones: {
+          type: 'array',
+          items: {
+            type: 'object', additionalProperties: false,
+            required: ['label', 'number'],
+            properties: { label: { type: 'string', enum: ['work', 'fax', 'mobile', 'other'] }, number: { type: 'string' } }
+          }
+        },
+        emails: { type: 'array', items: { type: 'string' } },
+        address: { type: 'string' },
+        website: { type: 'string' }
+      }
+    },
     birthday: {
       type: 'object', additionalProperties: false,
       required: ['date', 'url'],
@@ -448,7 +466,7 @@ function research_(p, today) {
   const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 7,
     user_location: { type: 'approximate', country: 'TW', timezone: 'Asia/Taipei' } }];
   const messages = [{ role: 'user', content: '今天是 ' + (today || '') + '。\n' + WEB_PROMPT + '\n\n查詢對象：\n' + who +
-    '\n\n請先搜尋（現職與近況、學經歷、公開簡介中的生日、能看出處事風格的發言或事例），再用條列寫出你找到的內容，每點附上來源網址。' }];
+    '\n\n請先搜尋（現職與近況、公開的辦公室或服務處聯絡方式、學經歷、公開簡介中的生日、能看出處事風格的發言或事例），再用條列寫出你找到的內容，每點附上來源網址。' }];
   // 第一步：讓 Claude 搜尋並寫出整理（伺服器端工具，可能要接續 pause_turn）
   let data, found = [], notes = [], searches = 0;
   for (let i = 0; i < 4; i++) {
@@ -475,7 +493,7 @@ function research_(p, today) {
       '查詢對象：\n' + who + '\n\n搜尋整理：\n' + notes.join('\n').slice(0, 20000) +
       '\n\n可用的來源網址（url 只能從這裡選，沒有就留空）：\n' +
       found.map(function (r) { return '- ' + r.title + ' ' + r.url + (r.age ? '（' + r.age + '）' : ''); }).join('\n') +
-      '\n\n欄位說明：name、org、title 是查到的這個人的姓名、目前單位與職稱；birthday.date 寫 YYYY-MM-DD 或只寫 YYYY，沒有公開來源就留空，url 寫來源；' +
+      '\n\n欄位說明：name、org、title 是查到的這個人的姓名、目前單位與職稱；contact 只填來源公開的公務聯絡方式（辦公室或服務處電話 label 填 work、傳真 fax、公務 Email、辦公地址、官方網站），沒有就留空；birthday.date 寫 YYYY-MM-DD 或只寫 YYYY，沒有公開來源就留空，url 寫來源；' +
       'profile 是處事風格側寫：enough 表示有沒有至少三則具體公開事例可支持，summary 兩三句概述，traits 每點寫特質、事例與來源 url（最多 6 點），tips 與他開會或溝通時的建議（最多 4 點）；資訊不足時 enough 填 false，其他留空；' +
       'match 是查到的資料與查詢對象為同一人的把握；match_note 說明依據或疑點；summary 三到五句話的人物概述；' +
       'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 只寫年份或屆次，例如「2018–2022」「2020 起」「第16屆」，不知道就留空；text 只寫單位與職稱或學校系所學位，例如「臺中市議會 議員（北屯區）」，不要寫成句子；不確定的只在最後加「（待確認）」，不要寫「舊資料，現況待確認」；最新在前，各最多 12 筆）；' +

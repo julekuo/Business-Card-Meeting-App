@@ -104,6 +104,9 @@ a{color:var(--brand)}
 .prof h3{margin:0 0 4px;font-size:16px}
 .prof ul{margin:4px 0;padding-left:20px}
 .prof .ev{color:var(--mute);font-size:13px}
+.kv{display:flex;gap:10px;margin-top:6px}
+.kv>b{flex:0 0 3.5em;color:var(--mute);font-weight:500}
+.kv>div{flex:1;min-width:0;overflow-wrap:anywhere}
 .webbox{margin-top:14px;padding:10px;border:1px dashed var(--line,#ccc);border-radius:10px}
 .web .lv{display:inline-block;border-radius:6px;padding:1px 8px;font-size:13px;background:var(--bg);margin-right:6px}
 .web .lv.low{color:var(--bad);font-weight:600}
@@ -325,6 +328,18 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       <p class="mute" style="margin:8px 0 0">會同步更新 Google 聯絡人。</p>
     </div>
     <div class="card">
+      <div class="row" style="margin:0"><h2 class="grow" style="margin:0">基本資料</h2><button class="ghost small" type="button" id="btnBdEdit">編輯生日</button></div>
+      <div id="pBasic"></div>
+      <div id="pBdEdit" class="hide">
+        <label class="f">生日（例：1968-03-05；只知道年份就填 1968；清空則改用網路查到的）<input type="text" id="bdIn" inputmode="numeric" autocomplete="off" placeholder="YYYY-MM-DD"></label>
+        <div class="row"><button type="button" id="btnBdSave" class="grow">儲存</button><button class="ghost" type="button" id="btnBdCancel">取消</button></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>聯絡資料</h2>
+      <div id="pContact"></div>
+    </div>
+    <div class="card">
       <div class="row" style="margin:0"><h2 class="grow" style="margin:0">個人履歷</h2><button class="ghost small" type="button" id="btnCvEdit">編輯</button></div>
       <div id="pCv"></div>
       <div id="pCvEdit" class="hide">
@@ -334,6 +349,10 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
         <button class="ghost small" type="button" id="addCvExp" style="margin-top:6px">＋ 經歷</button>
         <div class="row" style="margin-top:14px"><button type="button" id="btnCvSave" class="grow">儲存履歷</button><button class="ghost" type="button" id="btnCvCancel">取消</button></div>
       </div>
+    </div>
+    <div class="card">
+      <h2>人物側寫</h2>
+      <div id="pProfile"></div>
     </div>
     <div class="card">
       <div class="row" style="margin:0"><h2 class="grow" style="margin:0">網路蒐集資訊</h2><button class="small" type="button" id="btnWeb">查最新資訊</button></div>
@@ -466,7 +485,7 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
   <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
   <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
 </div>
-<script src="config.js?v=2.6.1"></script>
-<script src="app.js?v=2.6.1"></script>
+<script src="config.js?v=2.7.0"></script>
+<script src="app.js?v=2.7.0"></script>
 </body>
 </html>

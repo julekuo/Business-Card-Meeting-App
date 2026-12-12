@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.6.1';
-const SCRIPT_NEED = '2.6.0'; // 需要的 Apps Script 版本
+const APP_VERSION = '2.7.0';
+const SCRIPT_NEED = '2.6.1'; // 需要的 Apps Script 版本
 const APP_DATE = '2026-12-12';
 const CHANGES = [
+  'v2.7.0（2026-12-12）：人物頁分為基本資料（生日可自填、星座、生肖）、聯絡資料、個人履歷、人物側寫；網路查到的公開聯絡方式可加入；網路蒐集結果與只記在 App 的人物可「轉成名片」建立 Google 聯絡人',
   'v2.6.1（2026-12-12）：人物頁加上生肖（依農曆新年計算）；生日、星座、生肖、現職查不到時顯示「--」',
   'v2.6.0（2026-12-12）：名片頁可直接上網蒐集人物資訊（輸入姓名職銜，或拍名牌、海報、議程讀出姓名）；網路資訊加上生日與星座，資訊足夠時整理「人物側寫」；標題改為「名片」',
   'v2.5.4（2026-12-12）：人物頁時間軸可刪除舊名片（名片圖移到雲端硬碟垃圾桶，聯絡人不變）',
@@ -42,7 +43,7 @@ const SHEETS = {
   '團體': ['ID', '名稱', '類型', '備註', '建立時間', '更新時間'],
   '團體成員': ['ID', '團體ID', '人物ID', '角色', '備註', '建立時間'],
   '會面事項': ['會面ID', '團體ID'],
-  '人物履歷': ['人物ID', '學歷', '經歷', '網路資訊', '網路查詢時間', '更新時間'],
+  '人物履歷': ['人物ID', '學歷', '經歷', '網路資訊', '網路查詢時間', '更新時間', '生日'],
   '標籤': ['名稱', 'Google聯絡人群組ID']
 };
 const SKEY = { '人物': 'people', '名片': 'cards', '會面': 'meets', '會面參與者': 'parts', '附件': 'atts', '關係': 'rels', '團體': 'orgs', '團體成員': 'mems', '會面事項': 'mlinks', '人物履歷': 'profs' };
@@ -514,7 +515,7 @@ function buildIndex() {
   const profBy = new Map(D.profs.map(r => [r[0], r]));
   for (const e of ents.values()) {
     const pr0 = e.pids.map(id => profBy.get(id)).find(Boolean);
-    e.prof = pr0 ? { pid: pr0[0], edu: parseJ(pr0[1], []), exp: parseJ(pr0[2], []), web: parseJ(pr0[3], null), webAt: pr0[4] || '', row: pr0 } : { edu: [], exp: [], web: null, webAt: '' };
+    e.prof = pr0 ? { pid: pr0[0], edu: parseJ(pr0[1], []), exp: parseJ(pr0[2], []), web: parseJ(pr0[3], null), webAt: pr0[4] || '', bday: pr0[6] || '', row: pr0 } : { edu: [], exp: [], web: null, webAt: '', bday: '' };
     e.last = e.meets.reduce((a, m) => (m[1] > a ? m[1] : a), '');
     const lc = e.cards[e.cards.length - 1], o = e.contact?.organizations?.[0];
     const pr = e.rows.find(r => r[8] || r[9]);
@@ -871,12 +872,13 @@ const step = async (it, key, fn) => { if (it[key] === undefined || it[key] === n
 async function saveCard(it) {
   const d = it.data, who = d.name || d.name_en || d.company, day = today();
   await step(it, 'origId', async () => {
+    if (!it.photoId) return ''; // 由網路資料轉成的名片沒有照片
     const p = await DB.get('photos', it.photoId);
     if (!p) return '';
     if (!p.origId) { p.origId = await upload(p.blob, `${day}_${who}_原始照片.jpg`, store.orig, p.blob.type || 'image/jpeg'); await DB.put('photos', p); }
     return p.origId;
   });
-  await step(it, 'frontId', () => upload(it.front, `${day}_${who}_正面.jpg`, store.img, 'image/jpeg'));
+  if (it.front) await step(it, 'frontId', () => upload(it.front, `${day}_${who}_正面.jpg`, store.img, 'image/jpeg'));
   if (it.back) await step(it, 'backId', () => upload(it.back, `${day}_${who}_反面.jpg`, store.img, 'image/jpeg'));
   await step(it, 'contactId', () => (it.match && it.match !== 'new') ? updateContact(it.match, d) : createContact(d));
   it.tagDone = it.tagDone || [];
@@ -888,6 +890,9 @@ async function saveCard(it) {
   }
   const pid = await step(it, 'personId', async () => {
     const ex = D.people.find(p => p[3] === it.contactId); if (ex) return ex[0];
+    // 原本只記在 App 的人物：把新建的聯絡人接到同一列
+    const own = it.linkPid && D.people.find(p => p[0] === it.linkPid);
+    if (own) { const row = padRow(own, 10); row[3] = it.contactId; row[7] = nowStr(); const op = { s: '人物', t: 'upsert', row }; await applyRemote(op); applyLocal(op); return row[0]; }
     const row = [uid('P'), d.name, d.name_en, it.contactId, tagNamesOf(it.tags || []), '', nowStr(), nowStr()];
     await appendRows('人物', [row]); D.people.push(row); return row[0];
   });
@@ -900,7 +905,7 @@ async function saveCard(it) {
   await step(it, 'rowDone', async () => {
     const row = [uid('C'), pid, d.name, d.company, d.department, d.title,
       (d.phones || []).map(p => PHONE_LABEL[p.label] + ' ' + p.number).join('\n'), (d.emails || []).join('\n'), d.address, d.website,
-      it.frontId, it.backId || '', day, JSON.stringify({ model: it.model, ai: it.raw }), it.origId || ''];
+      it.frontId || '', it.backId || '', day, JSON.stringify({ model: it.model, ai: it.raw }), it.origId || ''];
     await appendRows('名片', [row]); D.cards.push(row); return true;
   });
 }
@@ -1084,8 +1089,9 @@ function mergeCv(list, add) {
 }
 // 寫入「人物履歷」一列：保留沒改到的欄位
 function profOp(pid, patch) {
-  const old = D.profs.find(r => r[0] === pid) || [pid, '[]', '[]', '', '', ''];
-  const row = padRow(old, 6);
+  const old = D.profs.find(r => r[0] === pid) || [pid, '[]', '[]', '', '', '', ''];
+  const row = padRow(old, 7);
+  if (patch.bday !== undefined) row[6] = patch.bday;
   if (patch.edu) row[1] = JSON.stringify(patch.edu);
   if (patch.exp) row[2] = JSON.stringify(patch.exp);
   if (patch.web) { row[3] = JSON.stringify(patch.web); row[4] = patch.web.at; }
@@ -1174,7 +1180,7 @@ function webEl(w, opt = {}) {
   box.append(br, el('div', { style: 'margin-top:4px' }, el('b', { textContent: '星座：' }), bi.zodiac, el('b', { textContent: '　生肖：' }), bi.animal));
   if (w.summary) box.append(el('div', { className: 'pre note', textContent: w.summary }));
   const pf = profileEl(w.profile);
-  if (pf && !opt.short) box.append(pf);
+  if (pf && !opt.short && !opt.noProfile) box.append(pf);
   else if (pf) box.append(el('div', { className: 'mute', textContent: '已有足夠資訊整理「人物側寫」，存檔後在人物頁查看' }));
   const news = (w.news || []).slice(0, opt.short ? 3 : 8);
   if (news.length) {
@@ -1249,6 +1255,89 @@ $('btnCvSave').onclick = async () => {
   status('履歷已儲存', 1500);
 };
 
+// 人物頁：基本資料、聯絡資料、人物側寫
+const bdayOf = e => e.prof?.bday ? { date: e.prof.bday, url: '' } : e.prof?.web?.birthday;
+const kv = (k, v) => el('div', { className: 'kv' }, el('b', { textContent: k }), v instanceof Node ? v : el('div', { textContent: v || '--' }));
+function renderBasic(e) {
+  const b = $('pBasic'); b.textContent = '';
+  const bi = birthInfo(bdayOf(e)), src = e.prof?.bday ? '（自行填寫）' : e.prof?.web?.birthday?.date ? '（網路查到）' : '';
+  const bd = el('div', {}, bi.date + (bi.age ? '（' + bi.age + '）' : ''), el('span', { className: 'mute', textContent: bi.date !== '--' ? ' ' + src : '' }));
+  if (!e.prof?.bday && e.prof?.web?.birthday?.url) bd.append(' ', el('a', { href: e.prof.web.birthday.url, target: '_blank', rel: 'noopener noreferrer', textContent: '來源' }));
+  b.append(kv('生日', bd), kv('星座', bi.zodiac), kv('生肖', bi.animal));
+  $('pBdEdit').classList.add('hide'); $('pBasic').classList.remove('hide');
+}
+$('btnBdEdit').onclick = () => { const e = ents.get(curPerson); if (!e) return; $('bdIn').value = e.prof.bday || ''; $('pBdEdit').classList.remove('hide'); $('pBasic').classList.add('hide'); $('bdIn').focus(); };
+$('btnBdCancel').onclick = () => { const e = ents.get(curPerson); if (e) renderBasic(e); };
+$('btnBdSave').onclick = async () => {
+  const v = $('bdIn').value.trim().replace(/[/.]/g, '-');
+  if (v && !/^\d{4}(-\d{1,2}-\d{1,2})?$/.test(v)) { status('格式：1968-03-05 或 1968', 2500); return; }
+  const n = v.replace(/^(\d{4})-(\d{1,2})-(\d{1,2})$/, (_, y, m, d) => y + '-' + pad2(m) + '-' + pad2(d));
+  await saveProf(curPerson, { bday: n }); status('生日已儲存', 1500);
+};
+function contactOf(e) {
+  const phones = new Map(), mails = new Set();
+  for (const p of e.contact?.phoneNumbers || []) phones.set(digits(p.value), { label: PHONE_LABEL[LABEL_OF[p.type] || 'other'], v: p.value });
+  if (!e.contact) for (const c of e.cards) for (const l of String(c[6] || '').split('\n')) if (l.trim()) { const v = l.replace(/^\S+\s/, ''), lab = l.match(/^(\S+)\s/)?.[1] || ''; if (!phones.has(digits(v))) phones.set(digits(v), { label: lab, v }); }
+  for (const v of e.contact ? (e.contact.emailAddresses || []).map(x => x.value) : e.cards.flatMap(c => String(c[7] || '').split('\n'))) if (v) mails.add(v);
+  const lc = e.cards[e.cards.length - 1] || [];
+  return { phones, mails, addr: e.contact?.addresses?.[0]?.formattedValue || lc[8] || '', web: lc[9] || '' };
+}
+function renderContact(e) {
+  const b = $('pContact'); b.textContent = '';
+  const c = contactOf(e);
+  const ph = el('div'); for (const x of c.phones.values()) ph.append(el('div', {}, el('a', { href: 'tel:' + x.v.replace(/#.*/, '').replace(/[^\d+]/g, ''), textContent: x.v }), el('span', { className: 'mute', textContent: x.label ? '　' + x.label : '' })));
+  const em = el('div'); for (const v of c.mails) em.append(el('div', {}, el('a', { href: 'mailto:' + v, textContent: v })));
+  b.append(kv('電話', c.phones.size ? ph : ''), kv('Email', c.mails.size ? em : ''), kv('地址', c.addr), kv('網址', c.web ? el('a', { href: /^https?:/.test(c.web) ? c.web : 'https://' + c.web, target: '_blank', rel: 'noopener noreferrer', textContent: c.web }) : ''));
+  // 網路查到、但聯絡資料裡還沒有的公開聯絡方式
+  const wc = e.prof?.web?.contact; if (!wc) return;
+  const newPh = (wc.phones || []).filter(p => p.number && !c.phones.has(digits(p.number)));
+  const newEm = (wc.emails || []).filter(x => x && ![...c.mails].some(m => m.toLowerCase() === x.toLowerCase()));
+  const newAd = wc.address && !c.addr ? wc.address : '';
+  if (!newPh.length && !newEm.length && !newAd) return;
+  const box = el('div', { className: 'note' }, el('b', { textContent: '網路查到的公開聯絡方式' }));
+  for (const p of newPh) box.append(el('div', { textContent: (PHONE_LABEL[p.label] || '') + ' ' + p.number }));
+  for (const x of newEm) box.append(el('div', { textContent: x }));
+  if (newAd) box.append(el('div', { textContent: newAd }));
+  const btn = el('button', { type: 'button', className: 'ghost small', style: 'margin-top:6px', textContent: e.contact ? '加入聯絡資料' : '轉成名片並加入' });
+  btn.onclick = () => {
+    const x = ents.get(e.key); if (!x) return;
+    if (!x.contact) { personToCard(x); return; }
+    openEdit(x);
+    newPh.forEach(p => multiRow($('ePhones'), 'phone', { label: p.label, number: p.number }));
+    newEm.forEach(v => multiRow($('eEmails'), 'email', v));
+    if (newAd && !$('eAddr').value) $('eAddr').value = newAd;
+    status('已帶入，確認後按「儲存」', 2500);
+  };
+  box.append(btn); b.append(box);
+}
+function renderProfile(e) {
+  const b = $('pProfile'); b.textContent = '';
+  const pf = profileEl(e.prof?.web?.profile);
+  if (pf) { pf.querySelector('h3')?.remove(); b.append(pf); }
+  else b.append(el('p', { className: 'mute', textContent: e.prof?.web ? '--（公開事例不足，暫不整理側寫）' : '--（按下方「查最新資訊」後，公開事例足夠時會自動整理）' }));
+}
+
+// 轉成名片：開「確認名片」畫面（沒有照片），存檔後建立 Google 聯絡人與名片紀錄
+const webCardData = w => ({ name: w?.name || '', company: w?.org || '', title: w?.title || '',
+  phones: (w?.contact?.phones || []).map(p => ({ label: p.label, number: p.number })), emails: w?.contact?.emails || [],
+  address: w?.contact?.address || '', website: w?.contact?.website || '' });
+async function openCardItem(d, extra) {
+  const it = Object.assign({ id: uid('I'), kind: 'card', created: 1, status: 'review', raw: [], model: 'web', front: null, back: null, tags: [], match: null,
+    data: Object.assign({ name: '', name_en: '', company: '', department: '', title: '', phones: [], emails: [], address: '', website: '', other: '' }, d) }, extra || {});
+  await DB.put('items', it);
+  show('review'); openNext();
+  status('確認資料後按「存檔」，會建立 Google 聯絡人', 3000);
+}
+function personToCard(e) {
+  const pr = e.rows.find(r => r[8] || r[9]) || [], w = e.prof?.web, c = contactOf(e);
+  const d = webCardData(w);
+  d.name = e.name || d.name; d.name_en = e.en || ''; d.company = pr[8] || d.company; d.title = pr[9] || d.title;
+  d.phones = [...[...c.phones.values()].map(x => ({ label: LABEL_TXT[x.label] || 'other', number: x.v })), ...d.phones.filter(p => !c.phones.has(digits(p.number)))];
+  d.emails = [...new Set([...c.mails, ...d.emails])];
+  d.address = c.addr || d.address; d.other = e.note || '';
+  openCardItem(d, { linkPid: ensurePid(e.key), webCv: false });
+}
+
 // 人物頁：網路蒐集（查詢期間可以離開頁面，結果會自動存回）
 const webRun = new Map();
 function renderWeb(e) {
@@ -1260,7 +1349,7 @@ function renderWeb(e) {
   if (e.webErr && !run) b.append(el('p', { style: 'color:var(--bad)', textContent: '查詢失敗：' + e.webErr }));
   const w = e.prof.web;
   if (!w) { if (!run) b.append(el('p', { className: 'mute', textContent: '還沒查過。會用姓名、單位、職稱上網搜尋現職、近況與學經歷，不會送出備註。' })); return; }
-  b.append(webEl(w));
+  b.append(webEl(w, { noProfile: true }));
   const addE = mergeCv(e.prof.edu, w.education).length - e.prof.edu.length, addX = mergeCv(e.prof.exp, w.experience).length - e.prof.exp.length;
   if (addE + addX > 0) {
     const btn = el('button', { type: 'button', className: 'ghost small', style: 'margin-top:8px', textContent: `把查到的學經歷加入履歷（新增 ${addE + addX} 筆）` });
@@ -1337,11 +1426,14 @@ function renderWq() {
   const row = el('div', { className: 'row', style: 'margin-top:10px;flex-wrap:wrap' });
   const same = [...ents.values()].filter(e => norm(e.name) === norm(w.name));
   for (const e of same.slice(0, 3)) {
-    const b = el('button', { type: 'button', className: 'small', textContent: '存到「' + e.name + (e.org ? '（' + e.org.slice(0, 12) + '）' : '') + '」' });
+    const b = el('button', { type: 'button', className: 'ghost small', textContent: '存到「' + e.name + (e.org ? '（' + e.org.slice(0, 12) + '）' : '') + '」' });
     b.onclick = () => saveWqTo(e.key);
     row.append(b);
   }
-  const nb = el('button', { type: 'button', className: same.length ? 'ghost small' : 'small', textContent: '建立新人物（只記在 App）' });
+  const cb0 = el('button', { type: 'button', className: 'small', textContent: '加入名片（建立 Google 聯絡人）' });
+  cb0.onclick = async () => { const w2 = wqLast.w; wqLast = null; saveWq(); renderWq(); await openCardItem(webCardData(w2), { web: w2, webCv: true }); };
+  row.append(cb0);
+  const nb = el('button', { type: 'button', className: 'ghost small', textContent: '只記在 App（不建聯絡人）' });
   nb.onclick = () => saveWqTo(null); row.append(nb);
   const cb = el('button', { type: 'button', className: 'link', textContent: '清除結果' });
   cb.onclick = () => { wqLast = null; saveWq(); renderWq(); }; row.append(cb);
@@ -1575,14 +1667,6 @@ async function openPerson(key, from, keepScroll) {
   top.append(info);
   if (lc && lc[10]) { const im = el('img', { className: 'thumb', alt: '名片' }); im.onclick = () => viewFile(lc[10], e.name + ' 名片'); thumb(lc[10], im); top.append(im); }
   h.append(top);
-  const phones = new Map();
-  for (const p of e.contact?.phoneNumbers || []) phones.set(digits(p.value), p.value);
-  if (!e.contact) for (const c of e.cards) for (const l of String(c[6] || '').split('\n')) if (l.trim()) { const v = l.replace(/^\S+\s/, ''); if (!phones.has(digits(v))) phones.set(digits(v), v); }
-  for (const v of phones.values()) h.append(el('div', {}, el('a', { href: 'tel:' + v.replace(/#.*/, '').replace(/[^\d+]/g, ''), textContent: v })));
-  const mails = new Set(e.contact ? (e.contact.emailAddresses || []).map(x => x.value) : e.cards.flatMap(c => String(c[7] || '').split('\n')));
-  for (const v of [...mails].filter(Boolean)) h.append(el('div', {}, el('a', { href: 'mailto:' + v, textContent: v })));
-  const addr = e.contact?.addresses?.[0]?.formattedValue; if (addr) h.append(el('div', { className: 'mute', textContent: addr }));
-  h.append(el('div', { className: 'mute', textContent: birthLine(e.prof?.web?.birthday) }));
   if (e.note) h.append(el('div', { className: 'pre note', textContent: e.note }));
   const tg = [...e.tags].map(id => groups.find(g => g.id === id)?.name).filter(Boolean);
   if (tg.length) { const t = el('div', { className: 'tags', style: 'margin-top:8px' }); for (const n of tg) t.append(el('span', { className: 'tag', textContent: n })); h.append(t); }
@@ -1592,11 +1676,12 @@ async function openPerson(key, from, keepScroll) {
   const eb = el('button', { type: 'button', className: 'ghost', textContent: '編輯' }); eb.onclick = () => openEdit(ents.get(key));
   r.append(nb, eb);
   if (e.contact) r.append(el('a', { className: 'btn ghost small', href: 'https://contacts.google.com/person/' + e.contact.resourceName.split('/')[1], target: '_blank', rel: 'noopener', textContent: 'Google 聯絡人' }));
+  else { const cb = el('button', { type: 'button', className: 'ghost small', textContent: '轉成名片' }); cb.onclick = () => personToCard(ents.get(key)); r.append(cb); }
   h.append(r);
 
   if (keepScroll !== true) cvEditing = false;
   e.webErr = webErrs.get(key);
-  renderCv(e); renderWeb(e);
+  renderBasic(e); renderContact(e); renderCv(e); renderProfile(e); renderWeb(e);
   renderRels(e);
   renderOrgs(e);
 
