@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="名片">
-<title>名片會面紀錄</title>
+<title>名片</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-512.png">
 <style>
@@ -100,6 +100,10 @@ a{color:var(--brand)}
 .thumb{width:76px;height:76px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;flex:none}
 .phead{display:flex;gap:12px;align-items:flex-start}
 .phead .thumb{width:96px;height:64px}
+.prof{margin-top:10px;padding:10px 12px;border-radius:10px;border-left:4px solid var(--acc);background:var(--bg)}
+.prof h3{margin:0 0 4px;font-size:16px}
+.prof ul{margin:4px 0;padding-left:20px}
+.prof .ev{color:var(--mute);font-size:13px}
 .webbox{margin-top:14px;padding:10px;border:1px dashed var(--line,#ccc);border-radius:10px}
 .web .lv{display:inline-block;border-radius:6px;padding:1px 8px;font-size:13px;background:var(--bg);margin-right:6px}
 .web .lv.low{color:var(--bad);font-weight:600}
@@ -136,7 +140,7 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
 </style>
 </head>
 <body>
-<header><img src="icon-192.png" alt=""><h1 id="title">名片會面紀錄</h1><button class="hide" id="btnBackTop" type="button">返回</button></header>
+<header><img src="icon-192.png" alt=""><h1 id="title">名片</h1><button class="hide" id="btnBackTop" type="button">返回</button></header>
 <div id="loginBar" class="hide"><span>Google 登入已過期。未存檔的資料都保存在手機上，不會遺失。</span><button type="button" id="btnLoginBar" disabled>重新登入</button></div>
 <main>
   <section class="card hide" id="v-setup"><h2>尚未設定</h2><p class="mute">請在 <code>config.js</code> 填入 Google 用戶端 ID。</p></section>
@@ -158,6 +162,19 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       <p class="mute" style="margin:10px 0 0">照片先存在手機，背景辨識；可以連續拍、隨時離開，回來再確認。</p>
       <div class="qstat" id="qstat"></div>
       <div class="row hide" id="reviewRow"><button type="button" id="btnReview" class="grow">開始確認</button></div>
+    </div>
+    <div class="card">
+      <h2>網路蒐集人物資訊</h2>
+      <p class="mute" style="margin:0">沒有名片時，輸入姓名與職銜，或拍下名牌、桌牌、海報、議程、名單，讓 AI 上網查。</p>
+      <input type="search" id="wq" placeholder="查詢人物姓名及名銜相關資訊，例如：王小明 臺中市議員" autocomplete="off" enterkeyhint="search">
+      <div class="row">
+        <button type="button" id="btnWq">網路蒐集人物資訊</button>
+        <label class="btn ghost small">拍照<input type="file" accept="image/*" capture="environment" id="wqCam"></label>
+        <label class="btn ghost small">匯入照片<input type="file" accept="image/*" id="wqPick"></label>
+      </div>
+      <p class="mute" id="wqSt" style="margin:6px 0 0"></p>
+      <div class="tags" id="wqPeople" style="margin-top:6px"></div>
+      <div id="wqRes"></div>
     </div>
     <div class="card">
       <h2>最近存的名片</h2>
@@ -449,7 +466,7 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
   <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
   <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
 </div>
-<script src="config.js?v=2.5.4"></script>
-<script src="app.js?v=2.5.4"></script>
+<script src="config.js?v=2.6.0"></script>
+<script src="app.js?v=2.6.0"></script>
 </body>
 </html>

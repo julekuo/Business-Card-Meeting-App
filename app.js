@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.5.4';
-const SCRIPT_NEED = '2.5.0'; // 需要的 Apps Script 版本
+const APP_VERSION = '2.6.0';
+const SCRIPT_NEED = '2.6.0'; // 需要的 Apps Script 版本
 const APP_DATE = '2026-12-12';
 const CHANGES = [
+  'v2.6.0（2026-12-12）：名片頁可直接上網蒐集人物資訊（輸入姓名職銜，或拍名牌、海報、議程讀出姓名）；網路資訊加上生日與星座，資訊足夠時整理「人物側寫」；標題改為「名片」',
   'v2.5.4（2026-12-12）：人物頁時間軸可刪除舊名片（名片圖移到雲端硬碟垃圾桶，聯絡人不變）',
   'v2.5.3（2026-12-12）：App 有新版時自動更新，不必手動關閉重開',
   'v2.5.2（2026-12-12）：履歷排版改為期間與內容分欄、長文字整齊換行，附註縮小；網路查詢的學經歷寫法更精簡',
@@ -250,7 +251,7 @@ function show(v) {
   $('nav').classList.toggle('hide', !(TABS.includes(v) || v === 'person' || v === 'group'));
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.tab === v);
   $('btnBackTop').classList.toggle('hide', !['review', 'person', 'group', 'docs'].includes(v));
-  $('title').textContent = { review: '確認名片', person: '人物', group: '單位／事項', docs: '確認文件辨識', meet: '會面紀錄', search: '查詢', settings: '設定' }[v] || '名片會面紀錄';
+  $('title').textContent = { review: '確認名片', person: '人物', group: '單位／事項', docs: '確認文件辨識', meet: '會面紀錄', search: '查詢', settings: '設定' }[v] || '名片';
   scrollTo(0, 0);
   if (v === 'cards') refreshQueue();
   if (v === 'search') runSearch();
@@ -278,7 +279,7 @@ async function loadCache() {
   return true;
 }
 function renderAll() {
-  renderRecentCards(); renderRecentMeets(); fillTagSelect(); refreshQueue();
+  renderRecentCards(); renderWq(); renderRecentMeets(); fillTagSelect(); refreshQueue();
   if (view === 'search') runSearch();
   if (view === 'person' && curPerson && !pEditing) openPerson(curPerson, backTo, true);
   if (view === 'group' && curGroup && !gEditing) openGroup(curGroup, true);
@@ -1118,6 +1119,35 @@ async function research(person) {
   r.at = nowStr(); r.q = [person.name, person.org, person.title].filter(Boolean).join('／');
   return r;
 }
+const ZOD = [[119, '摩羯座'], [218, '水瓶座'], [320, '雙魚座'], [419, '牡羊座'], [520, '金牛座'], [620, '雙子座'], [722, '巨蟹座'], [822, '獅子座'], [922, '處女座'], [1023, '天秤座'], [1122, '天蠍座'], [1221, '射手座'], [1231, '摩羯座']];
+// 生日 → 「1965-03-02（雙魚座，61 歲）」；星座由日期計算，不交給 AI
+function birthText(b) {
+  const d = String(b?.date || '').trim(); if (!d) return '';
+  const m = d.match(/^(\d{4})(?:-(\d{1,2})-(\d{1,2}))?/); if (!m) return d;
+  const extra = [];
+  if (m[2]) { const md = +m[2] * 100 + +m[3]; extra.push(ZOD.find(z => md <= z[0])[1]); }
+  const now = new Date(); let age = now.getFullYear() - +m[1];
+  if (m[2] && (now.getMonth() + 1) * 100 + now.getDate() < +m[2] * 100 + +m[3]) age--;
+  if (age > 0 && age < 120) extra.push((m[2] ? '' : '約 ') + age + ' 歲');
+  return d + (extra.length ? '（' + extra.join('，') + '）' : '');
+}
+function profileEl(pf) {
+  if (!pf || !pf.enough) return null;
+  const box = el('div', { className: 'prof' }, el('h3', { textContent: '人物側寫' }));
+  if (pf.summary) box.append(el('div', { textContent: pf.summary }));
+  if ((pf.traits || []).length) {
+    const ul = el('ul');
+    for (const t of pf.traits) {
+      const li = el('li', {}, el('b', { textContent: t.trait }));
+      if (t.evidence || t.url) { const ev = el('div', { className: 'ev', textContent: t.evidence || '' }); if (t.url) ev.append(' ', el('a', { href: t.url, target: '_blank', rel: 'noopener noreferrer', textContent: '來源' })); li.append(ev); }
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  if ((pf.tips || []).length) { box.append(el('div', { style: 'margin-top:6px', textContent: '互動建議' })); const ul = el('ul'); for (const t of pf.tips) ul.append(el('li', { textContent: t })); box.append(ul); }
+  box.append(el('div', { className: 'mute', style: 'font-size:12px', textContent: '依公開言行歸納，僅供參考，不代表本人實際性格。' }));
+  return box;
+}
 const webErr = e => e.login ? 'Google 登入已過期，請重新登入後再查' : e.message;
 function webEl(w, opt = {}) {
   const box = el('div', { className: 'web' });
@@ -1127,7 +1157,12 @@ function webEl(w, opt = {}) {
     el('span', { className: 'mute', textContent: (w.at || '') + ' 查詢' })));
   if (w.match_note) box.append(el('div', { className: 'mute', style: 'margin-top:4px', textContent: w.match_note }));
   if (w.current) box.append(el('div', { style: 'margin-top:6px' }, el('b', { textContent: '現職：' }), w.current));
+  const bt = birthText(w.birthday);
+  if (bt) { const r = el('div', { style: 'margin-top:4px' }, el('b', { textContent: '生日：' }), bt); if (w.birthday.url) r.append(' ', el('a', { href: w.birthday.url, target: '_blank', rel: 'noopener noreferrer', textContent: '來源' })); box.append(r); }
   if (w.summary) box.append(el('div', { className: 'pre note', textContent: w.summary }));
+  const pf = profileEl(w.profile);
+  if (pf && !opt.short) box.append(pf);
+  else if (pf) box.append(el('div', { className: 'mute', textContent: '已有足夠資訊整理「人物側寫」，存檔後在人物頁查看' }));
   const news = (w.news || []).slice(0, opt.short ? 3 : 8);
   if (news.length) {
     box.append(el('div', { className: 'f', textContent: '最新動態' }));
@@ -1267,6 +1302,78 @@ $('btnRvWeb').onclick = async () => {
   } catch (err) { j.err = webErr(err); }
   finally { j.run = false; if (cur && cur.id === id) renderRvWeb(); }
 };
+
+
+// 名片頁：沒有名片時直接上網查人（輸入文字，或從照片上的名牌、海報讀出姓名）
+let wqRun = false, wqLast = parseJ(localStorage.getItem('wqLast'), null);
+const saveWq = () => { try { localStorage.setItem('wqLast', JSON.stringify(wqLast)); } catch (e) {} };
+function renderWq() {
+  $('btnWq').disabled = wqRun; $('btnWq').textContent = wqRun ? '查詢中…' : '網路蒐集人物資訊';
+  const pb = $('wqPeople'); pb.textContent = '';
+  for (const x of wqLast?.people || []) {
+    const b = el('button', { type: 'button', className: 'tag', textContent: [x.name, x.org, x.title].filter(Boolean).join(' ') });
+    b.title = x.note || ''; b.onclick = () => { $('wq').value = [x.name, x.org, x.title].filter(Boolean).join(' '); $('wq').focus(); };
+    pb.append(b);
+  }
+  const box = $('wqRes'); box.textContent = '';
+  const w = wqLast?.w; if (!w) return;
+  box.append(el('div', { className: 'f', textContent: '查詢：' + wqLast.q }));
+  if (w.name) box.append(el('div', { style: 'margin-top:6px' }, el('b', { style: 'font-size:18px', textContent: w.name }), el('span', { className: 'mute', textContent: '　' + [w.org, w.title].filter(Boolean).join('・') })));
+  box.append(webEl(w));
+  if (w.match === '查無資料' || !w.name) return;
+  const row = el('div', { className: 'row', style: 'margin-top:10px;flex-wrap:wrap' });
+  const same = [...ents.values()].filter(e => norm(e.name) === norm(w.name));
+  for (const e of same.slice(0, 3)) {
+    const b = el('button', { type: 'button', className: 'small', textContent: '存到「' + e.name + (e.org ? '（' + e.org.slice(0, 12) + '）' : '') + '」' });
+    b.onclick = () => saveWqTo(e.key);
+    row.append(b);
+  }
+  const nb = el('button', { type: 'button', className: same.length ? 'ghost small' : 'small', textContent: '建立新人物（只記在 App）' });
+  nb.onclick = () => saveWqTo(null); row.append(nb);
+  const cb = el('button', { type: 'button', className: 'link', textContent: '清除結果' });
+  cb.onclick = () => { wqLast = null; saveWq(); renderWq(); }; row.append(cb);
+  box.append(row);
+}
+async function saveWqTo(key) {
+  const w = wqLast?.w; if (!w) return;
+  if (!key) key = newAppPerson(w.name, w.org, w.title, '');
+  const pid = ensurePid(key);
+  await queueOps([...takePeopleOps(), profOp(pid, webPatch(pid, w, true))]);
+  wqLast = null; saveWq(); renderWq();
+  status('已存到人物頁', 1500);
+  openPerson(key, 'cards');
+}
+async function runWq() {
+  const q = $('wq').value.trim();
+  if (!q) { status('請輸入姓名與職銜，或先拍照', 2000); return; }
+  if (wqRun) return;
+  wqRun = true; $('wqSt').textContent = 'AI 正在上網搜尋，約需 30 秒到 1 分鐘；可以先去做別的事。'; renderWq();
+  try {
+    const w = await research({ query: q, name: q.split(/\s+/)[0] });
+    wqLast = { q, w, people: wqLast?.people || [] }; saveWq();
+    $('wqSt').textContent = '';
+    status('網路蒐集完成：' + (w.name || q), 2500);
+  } catch (e) { $('wqSt').textContent = '查詢失敗：' + webErr(e); }
+  finally { wqRun = false; renderWq(); }
+}
+$('btnWq').onclick = runWq;
+$('wq').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runWq(); } });
+async function wqPhoto(file) {
+  if (!file) return;
+  $('wqSt').textContent = '讀取照片上的姓名…';
+  try {
+    const p = await loadPhoto(file, 1568, 1600);
+    const r = await ai('scanPerson', { image: { mediaType: 'image/jpeg', data: p.b64 } });
+    const people = (r.people || []).filter(x => x.name);
+    wqLast = Object.assign({}, wqLast || {}, { people }); saveWq();
+    if (!people.length) $('wqSt').textContent = '照片上沒有讀到寫出來的姓名（只讀名牌、海報等文字，不會依長相辨認）。';
+    else { $('wq').value = [people[0].name, people[0].org, people[0].title].filter(Boolean).join(' '); $('wqSt').textContent = people.length > 1 ? `讀到 ${people.length} 人，點選要查的人，再按「網路蒐集人物資訊」` : '已帶入姓名，確認後按「網路蒐集人物資訊」'; }
+  } catch (e) { $('wqSt').textContent = '照片辨識失敗：' + webErr(e); }
+  renderWq();
+}
+$('wqCam').onchange = e => { wqPhoto(e.target.files[0]); e.target.value = ''; };
+$('wqPick').onchange = e => { wqPhoto(e.target.files[0]); e.target.value = ''; };
+renderWq();
 
 /* ================= 人物：相關人物 ================= */
 $('rType').append(...REL_TYPES.map(t => el('option', { value: t, textContent: t })));
@@ -1462,6 +1569,8 @@ async function openPerson(key, from, keepScroll) {
   const mails = new Set(e.contact ? (e.contact.emailAddresses || []).map(x => x.value) : e.cards.flatMap(c => String(c[7] || '').split('\n')));
   for (const v of [...mails].filter(Boolean)) h.append(el('div', {}, el('a', { href: 'mailto:' + v, textContent: v })));
   const addr = e.contact?.addresses?.[0]?.formattedValue; if (addr) h.append(el('div', { className: 'mute', textContent: addr }));
+  const bt = birthText(e.prof?.web?.birthday);
+  if (bt) h.append(el('div', { className: 'mute', textContent: '生日 ' + bt }));
   if (e.note) h.append(el('div', { className: 'pre note', textContent: e.note }));
   const tg = [...e.tags].map(id => groups.find(g => g.id === id)?.name).filter(Boolean);
   if (tg.length) { const t = el('div', { className: 'tags', style: 'margin-top:8px' }); for (const n of tg) t.append(el('span', { className: 'tag', textContent: n })); h.append(t); }
