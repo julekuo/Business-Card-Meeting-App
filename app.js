@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.5.1';
+const APP_VERSION = '2.5.2';
 const SCRIPT_NEED = '2.5.0'; // 需要的 Apps Script 版本
 const APP_DATE = '2026-12-12';
 const CHANGES = [
+  'v2.5.2（2026-12-12）：履歷排版改為期間與內容分欄、長文字整齊換行，附註縮小；網路查詢的學經歷寫法更精簡',
   'v2.5.1（2026-12-12）：設定頁可一鍵更新 Apps Script（寫入最新程式並更新原網址的部署）；網路搜尋未開啟時提示設定位置',
   'v2.5.0（2026-12-11）：人物頁新增「個人履歷」（學歷、經歷）與「網路蒐集資訊」（AI 上網查最新動態，附來源）；確認名片時也能先上網查此人',
   'v2.4.2（2026-12-10）：設定頁可查看與更改 Apps Script 網址；連線測試通過後自動重試失敗的辨識',
@@ -1130,7 +1131,13 @@ let cvEditing = false;
 function cvList(title, list) {
   const d = el('div', { className: 'cv', style: 'margin-top:8px' }, el('b', { textContent: title }));
   if (!list.length) d.append(el('div', { className: 'mute', textContent: '（無）' }));
-  for (const x of list) d.append(el('div', {}, el('span', { className: 'p', textContent: x.period || '' }), x.text));
+  for (const x of list) {
+    // 括號裡的「待確認」等附註縮小變淡，正文比較好讀
+    const m = String(x.text).match(/^(.*?)\s*([（(][^（()）]*(待確認|舊資料|不明)[^（()）]*[）)])$/);
+    const t = el('div', { className: 't' }, m ? m[1] : x.text);
+    if (m) t.append(' ', el('small', { textContent: m[2] }));
+    d.append(el('div', { className: 'r' }, el('div', { className: 'p', textContent: x.period || '' }), t));
+  }
   return d;
 }
 function renderCv(e) {

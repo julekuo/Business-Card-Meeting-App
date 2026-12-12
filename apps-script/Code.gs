@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.5.1';
+const SCRIPT_VERSION = '2.5.2';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -413,7 +413,7 @@ function research_(p, today) {
       '\n\n可用的來源網址（url 只能從這裡選，沒有就留空）：\n' +
       found.map(function (r) { return '- ' + r.title + ' ' + r.url + (r.age ? '（' + r.age + '）' : ''); }).join('\n') +
       '\n\n欄位說明：match 是查到的資料與查詢對象為同一人的把握；match_note 說明依據或疑點；summary 三到五句話的人物概述；' +
-      'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 寫年份區間，例如「2018–2022」或「2020 起」，不知道就留空；最新在前）；' +
+      'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 只寫年份或屆次，例如「2018–2022」「2020 起」「第16屆」，不知道就留空；text 只寫單位與職稱或學校系所學位，例如「臺中市議會 議員（北屯區）」，不要寫成句子；不確定的只在最後加「（待確認）」，不要寫「舊資料，現況待確認」；最新在前，各最多 12 筆）；' +
       'sources 主要參考來源（最多 8 個）。查無資料時 match 填「查無資料」，其他欄位留空。' }]
   });
   if (data2.stop_reason === 'refusal') throw new Error('ai_refused');
