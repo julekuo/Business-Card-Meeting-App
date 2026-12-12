@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.7.1';
 const SCRIPT_NEED = '2.6.1'; // 需要的 Apps Script 版本
 const APP_DATE = '2026-12-12';
 const CHANGES = [
+  'v2.7.1（2026-12-12）：名片頁網路蒐集結果的「加入名片」「只記在 App」按鈕移到結果最上方（底部也保留一組）；舊版查詢結果缺姓名時改用查詢字詞，不再隱藏按鈕',
   'v2.7.0（2026-12-12）：人物頁分為基本資料（生日可自填、星座、生肖）、聯絡資料、個人履歷、人物側寫；網路查到的公開聯絡方式可加入；網路蒐集結果與只記在 App 的人物可「轉成名片」建立 Google 聯絡人',
   'v2.6.1（2026-12-12）：人物頁加上生肖（依農曆新年計算）；生日、星座、生肖、現職查不到時顯示「--」',
   'v2.6.0（2026-12-12）：名片頁可直接上網蒐集人物資訊（輸入姓名職銜，或拍名牌、海報、議程讀出姓名）；網路資訊加上生日與星座，資訊足夠時整理「人物側寫」；標題改為「名片」',
@@ -1420,24 +1421,30 @@ function renderWq() {
   const box = $('wqRes'); box.textContent = '';
   const w = wqLast?.w; if (!w) return;
   box.append(el('div', { className: 'f', textContent: '查詢：' + wqLast.q }));
+  if (!w.name) w.name = String(wqLast.q || '').trim().split(/\s+/)[0] || '';
   if (w.name) box.append(el('div', { style: 'margin-top:6px' }, el('b', { style: 'font-size:18px', textContent: w.name }), el('span', { className: 'mute', textContent: '　' + [w.org, w.title].filter(Boolean).join('・') })));
+  const nf = w.match === '查無資料';
+  if (w.name) box.append(wqActs(w, nf));
   box.append(webEl(w));
-  if (w.match === '查無資料' || !w.name) return;
+  if (w.name && !nf) box.append(wqActs(w, nf));
+}
+function wqActs(w, nf) {
   const row = el('div', { className: 'row', style: 'margin-top:10px;flex-wrap:wrap' });
-  const same = [...ents.values()].filter(e => norm(e.name) === norm(w.name));
-  for (const e of same.slice(0, 3)) {
-    const b = el('button', { type: 'button', className: 'ghost small', textContent: '存到「' + e.name + (e.org ? '（' + e.org.slice(0, 12) + '）' : '') + '」' });
-    b.onclick = () => saveWqTo(e.key);
-    row.append(b);
+  if (!nf) {
+    const same = [...ents.values()].filter(e => norm(e.name) === norm(w.name));
+    for (const e of same.slice(0, 3)) {
+      const b = el('button', { type: 'button', className: 'ghost small', textContent: '存到「' + e.name + (e.org ? '（' + e.org.slice(0, 12) + '）' : '') + '」' });
+      b.onclick = () => saveWqTo(e.key);
+      row.append(b);
+    }
   }
   const cb0 = el('button', { type: 'button', className: 'small', textContent: '加入名片（建立 Google 聯絡人）' });
-  cb0.onclick = async () => { const w2 = wqLast.w; wqLast = null; saveWq(); renderWq(); await openCardItem(webCardData(w2), { web: w2, webCv: true }); };
+  cb0.onclick = async () => { const w2 = wqLast.w; if (!w2.name) w2.name = w.name; wqLast = null; saveWq(); renderWq(); await openCardItem(webCardData(w2), { web: nf ? null : w2, webCv: !nf }); };
   row.append(cb0);
-  const nb = el('button', { type: 'button', className: 'ghost small', textContent: '只記在 App（不建聯絡人）' });
-  nb.onclick = () => saveWqTo(null); row.append(nb);
+  if (!nf) { const nb = el('button', { type: 'button', className: 'ghost small', textContent: '只記在 App（不建聯絡人）' }); nb.onclick = () => saveWqTo(null); row.append(nb); }
   const cb = el('button', { type: 'button', className: 'link', textContent: '清除結果' });
   cb.onclick = () => { wqLast = null; saveWq(); renderWq(); }; row.append(cb);
-  box.append(row);
+  return row;
 }
 async function saveWqTo(key) {
   const w = wqLast?.w; if (!w) return;
