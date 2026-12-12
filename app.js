@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.5.2';
+const APP_VERSION = '2.5.3';
 const SCRIPT_NEED = '2.5.0'; // 需要的 Apps Script 版本
 const APP_DATE = '2026-12-12';
 const CHANGES = [
+  'v2.5.3（2026-12-12）：App 有新版時自動更新，不必手動關閉重開',
   'v2.5.2（2026-12-12）：履歷排版改為期間與內容分欄、長文字整齊換行，附註縮小；網路查詢的學經歷寫法更精簡',
   'v2.5.1（2026-12-12）：設定頁可一鍵更新 Apps Script（寫入最新程式並更新原網址的部署）；網路搜尋未開啟時提示設定位置',
   'v2.5.0（2026-12-11）：人物頁新增「個人履歷」（學歷、經歷）與「網路蒐集資訊」（AI 上網查最新動態，附來源）；確認名片時也能先上網查此人',
@@ -231,6 +232,7 @@ async function updateScript(id, dep) {
 /* ================= 畫面切換 ================= */
 const VIEWS = ['setup', 'signin', 'cards', 'review', 'meet', 'search', 'person', 'group', 'docs', 'settings'];
 const TABS = ['cards', 'meet', 'search', 'settings'];
+let swReg = null, updReady = false, reloading = false;
 let view = '', backTo = 'search', curPerson = null, curGroup = null, hist = [];
 // 在人物、群組頁之間點來點去時記住路徑，返回時一層層回去
 function pushHere(kind, id) {
@@ -240,6 +242,7 @@ function pushHere(kind, id) {
 }
 function show(v) {
   view = v;
+  if (updReady) setTimeout(applyUpdate, 0);
   for (const x of VIEWS) $('v-' + x).classList.toggle('hide', x !== v);
   $('nav').classList.toggle('hide', !(TABS.includes(v) || v === 'person' || v === 'group'));
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.tab === v);
@@ -2071,5 +2074,17 @@ async function boot() {
   if (token || everLoggedIn()) start(); else show('signin');
 }
 boot();
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+// 自動更新：有新版時，新的 service worker 接手後重新載入畫面（正在編輯就等回到一般畫面再套用）
+const busyNow = () => pEditing || cvEditing || gEditing || ['review', 'meet', 'docs'].includes(view);
+function applyUpdate() { if (updReady && !reloading && !busyNow()) { reloading = true; location.reload(); } }
+if ('serviceWorker' in navigator) addEventListener('load', async () => {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) return;
+    updReady = true;
+    if (busyNow()) status('已下載新版，編輯完成後會自動套用', 4000); else applyUpdate();
+  });
+  try { swReg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }); swReg.update(); } catch (e) {}
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { swReg?.update().catch(() => {}); applyUpdate(); } });
 }
