@@ -208,6 +208,8 @@ async function updateScript(id, dep) {
     const target = code.length === 1 ? code[0] : code.find(f => /SCRIPT_VERSION|doPost/.test(f.source || ''));
     if (!target) throw new Error('專案裡有多個程式檔，找不到要更新的那一個');
     const now = (String(target.source).match(/SCRIPT_VERSION = '([\d.]+)'/) || [])[1] || '舊版';
+    let live = ''; try { live = (await (await fetch(AI_URL + '?t=' + Date.now(), { cache: 'no-store' })).json()).version || ''; } catch (e) {}
+    if (now === ver && live === ver) { gsMsg(`已是最新版 ${ver}，不需要更新`, 'okc'); return; }
     target.source = src;
     // 網頁應用程式設定寫在 manifest：沒有的話補上「執行身分：我／存取權：所有人」
     const man = files.find(f => f.type === 'JSON' && f.name === 'appsscript');
