@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.5.0';
+const SCRIPT_VERSION = '2.5.1';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -25,7 +25,7 @@ function doPost(e) {
   try {
     const who = verify_(body.token);
     if (body.action === 'ping') {
-      return json_({ ok: true, email: who, model: model_(), keySet: !!prop_('ANTHROPIC_API_KEY'), version: SCRIPT_VERSION });
+      return json_({ ok: true, email: who, model: model_(), keySet: !!prop_('ANTHROPIC_API_KEY'), version: SCRIPT_VERSION, scriptId: ScriptApp.getScriptId() });
     }
     if (body.action === 'scanCard') {
       return json_({ ok: true, result: scanCard_(body.image, body.mode) });

@@ -398,6 +398,21 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       </details>
     </div>
     <div class="card">
+      <h2>更新 Apps Script</h2>
+      <p class="mute" style="margin:0">把 App 附帶的最新 Code.gs 直接寫進您的 Apps Script，並更新目前這個網址的部署，不用手動貼程式碼、網址也不會變。</p>
+      <p class="mute" id="gsState" style="margin:8px 0 0"></p>
+      <label class="f">Apps Script 專案的「指令碼 ID」<input type="text" id="gsId" placeholder="編輯器左側齒輪「專案設定」→ ID" autocomplete="off"></label>
+      <div class="row"><button type="button" id="btnGsUp">更新 Apps Script</button></div>
+      <details style="margin-top:6px"><summary class="mute">第一次使用前的設定（只做一次）▾</summary>
+        <ol class="mute" style="padding-left:20px;margin:6px 0">
+          <li>開啟 <a href="https://script.google.com/home/usersettings" target="_blank" rel="noopener">Apps Script 使用者設定</a>，把「Google Apps Script API」切到「開啟」。</li>
+          <li>開啟 <a href="https://console.cloud.google.com/apis/library/script.googleapis.com" target="_blank" rel="noopener">Google Cloud 的 Apps Script API</a>，上方選建立 OAuth 用戶端 ID 的那個專案，按「啟用」。</li>
+          <li>在 Apps Script 編輯器左側齒輪「專案設定」複製「指令碼 ID」，貼到上面欄位。</li>
+          <li>按「更新 Apps Script」，Google 會再請您同意「管理 Apps Script 專案與部署」權限（只在按這個按鈕時才要求）。</li>
+        </ol>
+      </details>
+    </div>
+    <div class="card">
       <h2>資料位置</h2>
       <p class="mute" id="dataLoc">登入後顯示</p>
       <p class="mute">換手機時，在新手機安裝 App、用同一個 Google 帳號登入，就會自動找回雲端硬碟裡的資料表與檔案。只有「尚未上傳」的項目存在手機本機。</p>

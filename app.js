@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.5.1';
 const SCRIPT_NEED = '2.5.0'; // 需要的 Apps Script 版本
-const APP_DATE = '2026-12-11';
+const APP_DATE = '2026-12-12';
 const CHANGES = [
+  'v2.5.1（2026-12-12）：設定頁可一鍵更新 Apps Script（寫入最新程式並更新原網址的部署）；網路搜尋未開啟時提示設定位置',
   'v2.5.0（2026-12-11）：人物頁新增「個人履歷」（學歷、經歷）與「網路蒐集資訊」（AI 上網查最新動態，附來源）；確認名片時也能先上網查此人',
   'v2.4.2（2026-12-10）：設定頁可查看與更改 Apps Script 網址；連線測試通過後自動重試失敗的辨識',
   'v2.4.1（2026-12-10）：文件辨識會合併同一案件的對話與公文、標出期限與可疑日期；設定頁檢查 Apps Script 版本',
@@ -152,6 +153,7 @@ function initGis() {
       }
       saveToken(r.access_token, Number(r.expires_in) || 3600, r.scope);
       $('err').textContent = ''; $('loginBar').classList.add('hide');
+      if (gsWant) { const f = gsWant; gsWant = null; f(r); }
       if (view === 'signin' || !ready) start(); else sync();
     }
   });
@@ -159,6 +161,71 @@ function initGis() {
 }
 const login = () => tokenClient && tokenClient.requestAccessToken({ prompt: '' });
 $('btnIn').onclick = login; $('btnLoginBar').onclick = login;
+
+/* ================= 更新 Apps Script（Apps Script API） ================= */
+const SCOPE_GS = ['https://www.googleapis.com/auth/script.projects', 'https://www.googleapis.com/auth/script.deployments'];
+const GS_API = 'https://script.googleapis.com/v1/projects/';
+let gsWant = null;
+const hasGs = () => SCOPE_GS.every(s => tokenScope.includes(s));
+function gsMsg(t, cls) { $('gsState').className = cls || 'mute'; $('gsState').textContent = t; }
+function gsErr(e) {
+  const m = e.message || '';
+  if (/has not enabled the Apps Script API|usersettings/i.test(m)) return '尚未開啟 Apps Script API：請到「第一次使用前的設定」第 1 步開啟，等一兩分鐘再試。';
+  if (/has not been used in project|is disabled|SERVICE_DISABLED/i.test(m)) return 'Google Cloud 專案尚未啟用 Apps Script API：請做「第一次使用前的設定」第 2 步，等一兩分鐘再試。';
+  if (e.status === 404) return '找不到這個指令碼 ID 或部署：請確認指令碼 ID，以及 App 連到的網址就是這個專案的部署。';
+  if (e.status === 403) return '沒有權限：' + m;
+  return m;
+}
+$('gsId').value = localStorage.getItem('gsId') || '';
+$('gsId').onchange = () => { try { localStorage.setItem('gsId', $('gsId').value.trim()); } catch (e) {} };
+$('btnGsUp').onclick = () => {
+  const id = $('gsId').value.trim(), dep = (AI_URL.match(/\/macros\/s\/([\w-]+)\/exec/) || [])[1];
+  if (!/^[\w-]{20,}$/.test(id)) { gsMsg('請先填入指令碼 ID（在 Apps Script 編輯器的「專案設定」）', 'err'); return; }
+  if (!dep) { gsMsg('App 的 Apps Script 網址格式不對，請先在上方設定網址', 'err'); return; }
+  try { localStorage.setItem('gsId', id); } catch (e) {}
+  if (!token || !hasGs()) {
+    // 需要額外權限：只在按這個按鈕時才向 Google 要求
+    gsWant = r => { if (SCOPE_GS.every(s => String(r.scope).includes(s))) updateScript(id, dep); else gsMsg('沒有取得 Apps Script 權限，請再按一次並允許', 'err'); };
+    tokenClient.requestAccessToken({ prompt: '', scope: SCOPES.concat(SCOPE_GS).join(' '), include_granted_scopes: true });
+    return;
+  }
+  updateScript(id, dep);
+};
+async function updateScript(id, dep) {
+  $('btnGsUp').disabled = true;
+  try {
+    gsMsg('讀取 App 附帶的最新 Code.gs…');
+    const src = await (await fetch('apps-script/Code.gs', { cache: 'no-store' })).text();
+    const ver = (src.match(/SCRIPT_VERSION = '([\d.]+)'/) || [])[1];
+    if (!ver || !/function doPost/.test(src)) throw new Error('讀不到最新的 Code.gs');
+    gsMsg('讀取 Apps Script 專案…');
+    const c = await gfetch(GS_API + id + '/content');
+    const files = c.files || [];
+    const code = files.filter(f => f.type === 'SERVER_JS');
+    const target = code.length === 1 ? code[0] : code.find(f => /SCRIPT_VERSION|doPost/.test(f.source || ''));
+    if (!target) throw new Error('專案裡有多個程式檔，找不到要更新的那一個');
+    const now = (String(target.source).match(/SCRIPT_VERSION = '([\d.]+)'/) || [])[1] || '舊版';
+    target.source = src;
+    // 網頁應用程式設定寫在 manifest：沒有的話補上「執行身分：我／存取權：所有人」
+    const man = files.find(f => f.type === 'JSON' && f.name === 'appsscript');
+    if (man) { const m = JSON.parse(man.source || '{}'); if (!m.webapp) { m.webapp = { executeAs: 'USER_DEPLOYING', access: 'ANYONE_ANONYMOUS' }; man.source = JSON.stringify(m, null, 2); } }
+    gsMsg(`寫入程式（${now} → ${ver}）…`);
+    await gfetch(GS_API + id + '/content', { method: 'PUT', json: { scriptId: id, files } });
+    gsMsg('建立新版本…');
+    const v = await gfetch(GS_API + id + '/versions', { method: 'POST', json: { description: 'App 更新 ' + ver + '（' + nowStr() + '）' } });
+    gsMsg(`更新部署到第 ${v.versionNumber} 版…`);
+    await gfetch(GS_API + id + '/deployments/' + dep, { method: 'PUT', json: { deploymentConfig: { scriptId: id, versionNumber: v.versionNumber, manifestFileName: 'appsscript', description: 'v' + ver } } });
+    gsMsg('確認新版是否生效…');
+    let got = '';
+    for (let i = 0; i < 5 && got !== ver; i++) {
+      await new Promise(r => setTimeout(r, i ? 3000 : 1500));
+      try { got = (await (await fetch(AI_URL + '?t=' + Date.now(), { cache: 'no-store' })).json()).version || ''; } catch (e) {}
+    }
+    if (got === ver) { gsMsg(`更新完成：Apps Script 已是 ${ver}，網址不變`, 'okc'); $('btnPing').click(); }
+    else gsMsg(`已部署第 ${v.versionNumber} 版，但網址目前回應 ${got || '無法連線'}；請過一分鐘按「測試 AI 連線」確認`, 'err');
+  } catch (e) { if (e.login) gsMsg('Google 登入已過期，請重新登入後再按', 'err'); else gsMsg('更新失敗：' + gsErr(e), 'err'); }
+  finally { $('btnGsUp').disabled = false; }
+}
 
 /* ================= 畫面切換 ================= */
 const VIEWS = ['setup', 'signin', 'cards', 'review', 'meet', 'search', 'person', 'group', 'docs', 'settings'];
@@ -1948,6 +2015,7 @@ $('btnPing').onclick = async () => {
     if (!token) throw loginErr();
     const j = await (await fetch(AI_URL, { method: 'POST', body: JSON.stringify({ action: 'ping', token }) })).json();
     if (!j.ok) throw new Error(j.error);
+    if (j.scriptId && !$('gsId').value) { $('gsId').value = j.scriptId; try { localStorage.setItem('gsId', j.scriptId); } catch (e) {} }
     const old = !j.version || j.version < SCRIPT_NEED;
     if (!old) { // 更新成功：因舊版而失敗的辨識自動重試
       let n = 0;
