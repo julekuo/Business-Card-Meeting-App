@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.6.1';
 const SCRIPT_NEED = '2.6.0'; // 需要的 Apps Script 版本
 const APP_DATE = '2026-12-12';
 const CHANGES = [
+  'v2.6.1（2026-12-12）：人物頁加上生肖（依農曆新年計算）；生日、星座、生肖、現職查不到時顯示「--」',
   'v2.6.0（2026-12-12）：名片頁可直接上網蒐集人物資訊（輸入姓名職銜，或拍名牌、海報、議程讀出姓名）；網路資訊加上生日與星座，資訊足夠時整理「人物側寫」；標題改為「名片」',
   'v2.5.4（2026-12-12）：人物頁時間軸可刪除舊名片（名片圖移到雲端硬碟垃圾桶，聯絡人不變）',
   'v2.5.3（2026-12-12）：App 有新版時自動更新，不必手動關閉重開',
@@ -1120,17 +1121,27 @@ async function research(person) {
   return r;
 }
 const ZOD = [[119, '摩羯座'], [218, '水瓶座'], [320, '雙魚座'], [419, '牡羊座'], [520, '金牛座'], [620, '雙子座'], [722, '巨蟹座'], [822, '獅子座'], [922, '處女座'], [1023, '天秤座'], [1122, '天蠍座'], [1221, '射手座'], [1231, '摩羯座']];
-// 生日 → 「1965-03-02（雙魚座，61 歲）」；星座由日期計算，不交給 AI
-function birthText(b) {
-  const d = String(b?.date || '').trim(); if (!d) return '';
-  const m = d.match(/^(\d{4})(?:-(\d{1,2})-(\d{1,2}))?/); if (!m) return d;
-  const extra = [];
-  if (m[2]) { const md = +m[2] * 100 + +m[3]; extra.push(ZOD.find(z => md <= z[0])[1]); }
-  const now = new Date(); let age = now.getFullYear() - +m[1];
+// 生日 → 日期、星座、生肖、年齡；星座與生肖由日期計算，不交給 AI。查不到的顯示「--」
+const ANIMALS = '鼠牛虎兔龍蛇馬羊猴雞狗豬';
+function birthInfo(b) {
+  const d = String(b?.date || '').trim(), m = d.match(/^(\d{4})(?:-(\d{1,2})-(\d{1,2}))?/);
+  const o = { date: d || '--', zodiac: '--', animal: '--', age: '' };
+  if (!m) return o;
+  const y = +m[1];
+  if (m[2]) {
+    const md = +m[2] * 100 + +m[3]; o.zodiac = ZOD.find(z => md <= z[0])[1];
+    // 生肖以農曆新年為界：用瀏覽器內建的農曆換算
+    let ly = y;
+    try { const pt = new Intl.DateTimeFormat('zh-TW-u-ca-chinese', { year: 'numeric', timeZone: 'UTC' }).formatToParts(new Date(Date.UTC(y, +m[2] - 1, +m[3], 12))).find(x => x.type === 'relatedYear'); if (pt) ly = +pt.value; }
+    catch (e) { if (md < 204) ly = y - 1; }
+    o.animal = ANIMALS[((ly - 4) % 12 + 12) % 12];
+  } else o.animal = ANIMALS[((y - 4) % 12 + 12) % 12] + '（依年份推估）';
+  const now = new Date(); let age = now.getFullYear() - y;
   if (m[2] && (now.getMonth() + 1) * 100 + now.getDate() < +m[2] * 100 + +m[3]) age--;
-  if (age > 0 && age < 120) extra.push((m[2] ? '' : '約 ') + age + ' 歲');
-  return d + (extra.length ? '（' + extra.join('，') + '）' : '');
+  if (age > 0 && age < 120) o.age = (m[2] ? '' : '約 ') + age + ' 歲';
+  return o;
 }
+const birthLine = b => { const o = birthInfo(b); return `生日 ${o.date}${o.age ? '（' + o.age + '）' : ''}｜星座 ${o.zodiac}｜生肖 ${o.animal}`; };
 function profileEl(pf) {
   if (!pf || !pf.enough) return null;
   const box = el('div', { className: 'prof' }, el('h3', { textContent: '人物側寫' }));
@@ -1156,9 +1167,11 @@ function webEl(w, opt = {}) {
   box.append(el('div', { style: 'margin-top:8px' }, el('span', { className: 'lv' + (low ? ' low' : ''), textContent: w.match === '查無資料' ? '查無資料' : '同一人把握：' + w.match }),
     el('span', { className: 'mute', textContent: (w.at || '') + ' 查詢' })));
   if (w.match_note) box.append(el('div', { className: 'mute', style: 'margin-top:4px', textContent: w.match_note }));
-  if (w.current) box.append(el('div', { style: 'margin-top:6px' }, el('b', { textContent: '現職：' }), w.current));
-  const bt = birthText(w.birthday);
-  if (bt) { const r = el('div', { style: 'margin-top:4px' }, el('b', { textContent: '生日：' }), bt); if (w.birthday.url) r.append(' ', el('a', { href: w.birthday.url, target: '_blank', rel: 'noopener noreferrer', textContent: '來源' })); box.append(r); }
+  box.append(el('div', { style: 'margin-top:6px' }, el('b', { textContent: '現職：' }), w.current || '--'));
+  const bi = birthInfo(w.birthday);
+  const br = el('div', { style: 'margin-top:4px' }, el('b', { textContent: '生日：' }), bi.date + (bi.age ? '（' + bi.age + '）' : ''));
+  if (w.birthday?.url) br.append(' ', el('a', { href: w.birthday.url, target: '_blank', rel: 'noopener noreferrer', textContent: '來源' }));
+  box.append(br, el('div', { style: 'margin-top:4px' }, el('b', { textContent: '星座：' }), bi.zodiac, el('b', { textContent: '　生肖：' }), bi.animal));
   if (w.summary) box.append(el('div', { className: 'pre note', textContent: w.summary }));
   const pf = profileEl(w.profile);
   if (pf && !opt.short) box.append(pf);
@@ -1569,8 +1582,7 @@ async function openPerson(key, from, keepScroll) {
   const mails = new Set(e.contact ? (e.contact.emailAddresses || []).map(x => x.value) : e.cards.flatMap(c => String(c[7] || '').split('\n')));
   for (const v of [...mails].filter(Boolean)) h.append(el('div', {}, el('a', { href: 'mailto:' + v, textContent: v })));
   const addr = e.contact?.addresses?.[0]?.formattedValue; if (addr) h.append(el('div', { className: 'mute', textContent: addr }));
-  const bt = birthText(e.prof?.web?.birthday);
-  if (bt) h.append(el('div', { className: 'mute', textContent: '生日 ' + bt }));
+  h.append(el('div', { className: 'mute', textContent: birthLine(e.prof?.web?.birthday) }));
   if (e.note) h.append(el('div', { className: 'pre note', textContent: e.note }));
   const tg = [...e.tags].map(id => groups.find(g => g.id === id)?.name).filter(Boolean);
   if (tg.length) { const t = el('div', { className: 'tags', style: 'margin-top:8px' }); for (const n of tg) t.append(el('span', { className: 'tag', textContent: n })); h.append(t); }
