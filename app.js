@@ -1,10 +1,11 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.5.3';
+const APP_VERSION = '2.5.4';
 const SCRIPT_NEED = '2.5.0'; // 需要的 Apps Script 版本
 const APP_DATE = '2026-12-12';
 const CHANGES = [
+  'v2.5.4（2026-12-12）：人物頁時間軸可刪除舊名片（名片圖移到雲端硬碟垃圾桶，聯絡人不變）',
   'v2.5.3（2026-12-12）：App 有新版時自動更新，不必手動關閉重開',
   'v2.5.2（2026-12-12）：履歷排版改為期間與內容分欄、長文字整齊換行，附註縮小；網路查詢的學經歷寫法更精簡',
   'v2.5.1（2026-12-12）：設定頁可一鍵更新 Apps Script（寫入最新程式並更新原網址的部署）；網路搜尋未開啟時提示設定位置',
@@ -849,6 +850,7 @@ async function pumpSave() {
         else if (it.kind === 'meeting') await saveMeeting(it);
         else if (it.kind === 'person') await savePersonRemote(it);
         else if (it.kind === 'pfiles') await savePersonFiles(it);
+        else if (it.kind === 'delcard') await saveDelCard(it);
         else if (it.ops) await runOps(it);
         await DB.del('items', it.id);
         if (it.kind === 'card') await cleanupPhoto(it.photoId);
@@ -946,6 +948,25 @@ function renderRecentCards() {
     const it = el('div', { className: 'item' }, el('div', {}, el('b', { textContent: v[2] || '（無姓名）' }), el('span', { className: 'mute', textContent: [v[3], v[5]].filter(Boolean).join('・') })), el('span', { className: 'when', textContent: v[12] || '' }));
     it.onclick = () => openPerson(pidKey.get(v[1]), 'cards');
     box.append(it);
+  }
+}
+
+// 刪除一張名片：移除試算表那一列，名片圖移到雲端硬碟垃圾桶（30 天內可還原）；Google 聯絡人不動
+let delArm = {};
+async function deleteCard(c) {
+  const others = D.cards.filter(x => x[0] !== c[0]);
+  const shared = new Set(others.flatMap(x => [x[10], x[11], x[14]]));
+  const files = [c[10], c[11], c[14]].filter(id => id && !shared.has(id));
+  await queue({ kind: 'delcard', files }, [{ s: '名片', t: 'deleteWhere', val: c[0] }]);
+  status('已刪除名片；聯絡人資料沒有變動', 2500);
+}
+async function saveDelCard(it) {
+  await runOps(it);
+  it.trashed = it.trashed || [];
+  for (const id of it.files || []) if (!it.trashed.includes(id)) {
+    try { await gfetch(DRIVE + '/' + id + '?fields=id', { method: 'PATCH', json: { trashed: true } }); }
+    catch (e) { if (e.status !== 404 && e.status !== 403) throw e; }
+    it.trashed.push(id); await DB.put('items', it);
   }
 }
 
@@ -1476,6 +1497,15 @@ async function openPerson(key, from, keepScroll) {
     else {
       const c = v.c, links = el('div', { className: 'row', style: 'margin-top:4px' });
       for (const [id, t] of [[c[10], '正面'], [c[11], '反面'], [c[14], '原始照片']]) if (id) links.append(fileLink(id, t, 'img'));
+      // 確認狀態記在變數裡，背景同步重畫畫面時也不會被清掉
+      const armed = delArm.id === c[0] && Date.now() - delArm.t < 4000;
+      const del = el('button', { type: 'button', className: 'link small', textContent: armed ? '再按一次確認刪除' : '刪除這張名片' });
+      del.onclick = () => {
+        if (delArm.id === c[0] && Date.now() - delArm.t < 4000) { delArm = {}; deleteCard(c); return; }
+        delArm = { id: c[0], t: Date.now() }; del.textContent = '再按一次確認刪除';
+        setTimeout(() => { if (delArm.id === c[0] && Date.now() - delArm.t >= 4000) { delArm = {}; del.textContent = '刪除這張名片'; } }, 4100);
+      };
+      links.append(del);
       tl.append(el('div', { className: 'ev cardev' }, el('div', { className: 'd', textContent: (c[12] || '') + '　取得名片' }), el('div', { textContent: [c[3], c[4], c[5]].filter(Boolean).join('・') }), links));
     }
   }
