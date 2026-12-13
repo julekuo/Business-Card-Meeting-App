@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.8.0';
-const SCRIPT_NEED = '2.7.0'; // 需要的 Apps Script 版本
+const APP_VERSION = '2.9.0';
+const SCRIPT_NEED = '2.8.0'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-13';
 const CHANGES = [
+  'v2.9.0（2026-12-13）：網路蒐集加上類別判斷、家庭背景（限公開報導且與公職或事業相關）、黨籍變化；民意代表另列選舉得票、議案關注、問政類型（民眾服務／政策提案／創新政見）；建築師、技師與專業廠商另列證照登記、事務所或公司、作品案件，並試查全國建管入口網 OpenData；人物側寫加入背景推論與星座生肖民俗說法；每次查詢顯示花費，預設上限約 NT$3（需更新 Apps Script 2.8.0）',
   'v2.8.0（2026-12-13）：名片頁網路資訊按「加入名片」後，學經歷、生日、人物側寫、最新動態都一併存入，存檔途中打開人物頁也看得到，不必重查；人物頁重新上網查詢前會先確認；網路蒐集加上 Facebook、Instagram、Threads 等本人公開社群帳號（查不到顯示「--」），加入名片時一併存進 Google 聯絡人網址（需更新 Apps Script 2.7.0）',
   'v2.7.1（2026-12-12）：名片頁網路蒐集結果的「加入名片」「只記在 App」按鈕移到結果最上方（底部也保留一組）；舊版查詢結果缺姓名時改用查詢字詞，不再隱藏按鈕',
   'v2.7.0（2026-12-12）：人物頁分為基本資料（生日可自填、星座、生肖）、聯絡資料、個人履歷、人物側寫；網路查到的公開聯絡方式可加入；網路蒐集結果與只記在 App 的人物可「轉成名片」建立 Google 聯絡人',
@@ -1141,6 +1142,71 @@ async function research(person) {
 const ZOD = [[119, '摩羯座'], [218, '水瓶座'], [320, '雙魚座'], [419, '牡羊座'], [520, '金牛座'], [620, '雙子座'], [722, '巨蟹座'], [822, '獅子座'], [922, '處女座'], [1023, '天秤座'], [1122, '天蠍座'], [1221, '射手座'], [1231, '摩羯座']];
 // 生日 → 日期、星座、生肖、年齡；星座與生肖由日期計算，不交給 AI。查不到的顯示「--」
 const ANIMALS = '鼠牛虎兔龍蛇馬羊猴雞狗豬';
+// 民俗說法（只當聊天話題，不作為側寫依據）
+const ZOD_TXT = { 牡羊座: '積極、直率', 金牛座: '穩健、務實', 雙子座: '靈活、善溝通', 巨蟹座: '重感情、念舊', 獅子座: '自信、重面子', 處女座: '細心、要求高',
+  天秤座: '重和諧、講公平', 天蠍座: '專注、重隱私', 射手座: '樂觀、愛自由', 摩羯座: '自律、重成就', 水瓶座: '獨立、有創見', 雙魚座: '敏感、富同理心' };
+const ANI_TXT = { 鼠: '機靈', 牛: '勤懇', 虎: '有魄力', 兔: '溫和', 龍: '有抱負', 蛇: '冷靜', 馬: '熱情', 羊: '溫厚', 猴: '聰敏', 雞: '精明守時', 狗: '忠誠', 豬: '隨和' };
+function folkLine(bi) {
+  const z = ZOD_TXT[bi.zodiac], a = ANI_TXT[bi.animal[0]];
+  if (!z && !a) return '';
+  return '民俗說法：' + [z ? bi.zodiac + '常被形容' + z : '', a ? '屬' + bi.animal[0] + '常被形容' + a : ''].filter(Boolean).join('；') + '。僅供聊天話題，不作為判斷依據。';
+}
+const A = (url, t) => url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: t || '來源' }) : '';
+const has = a => Array.isArray(a) && a.length > 0;
+const isPol = w => w?.category === '民意代表' || has(w?.politics?.elections) || has(w?.politics?.issues);
+const isPro = w => w?.category === '建築師及技師' || w?.category === '專業機構及廠商' || has(w?.pro?.licenses) || has(w?.pro?.works) || !!w?.pro?.company?.name;
+// 從政資料：政黨變化、選舉、議案關注、問政類型
+function politicsEl(w) {
+  const box = el('div'), p = w?.politics || {}, pa = w?.party || {};
+  const ph = el('div');
+  if (has(pa.history)) for (const h of pa.history) ph.append(el('div', {}, el('span', { className: 'mute', textContent: (h.period || '') + '　' }), el('b', { textContent: h.party || '' }), h.note ? '　' + h.note : '', ' ', A(h.url)));
+  else ph.append(pa.current || '--');
+  box.append(kv('政黨變化', ph));
+  const ev = el('div');
+  if (has(p.elections)) {
+    for (const x of p.elections) ev.append(el('div', { style: 'margin-bottom:4px' },
+      el('div', {}, el('b', { textContent: (x.year || '') + ' ' + (x.name || '') }), x.district ? '（' + x.district + '）' : ''),
+      el('div', {}, (x.votes ? x.votes + ' 票' : '-- 票') + '｜得票率 ' + (x.rate || '--') + '｜', el('b', { textContent: x.result || '--' }), ' ', A(x.url))));
+  } else ev.append('--');
+  box.append(kv('選舉得票', ev));
+  const iv = el('div');
+  if (has(p.issues)) for (const x of p.issues) iv.append(el('div', { style: 'margin-bottom:4px' }, el('b', { textContent: x.topic || '' }), x.detail ? '：' + x.detail : '', ' ', A(x.url)));
+  else iv.append('--');
+  box.append(kv('議案關注', iv));
+  const st = p.style || {}, sc = [['民眾服務', st.service], ['政策提案', st.policy], ['創新政見', st.innovation]];
+  const sv = el('div');
+  if (sc.some(x => x[1] > 0)) {
+    for (const [k, v] of sc) sv.append(el('div', { className: 'bar' }, el('span', { textContent: k }), el('i', {}, el('b', { style: `width:${(v || 0) * 20}%` })), el('em', { textContent: (v || 0) + '/5' })));
+    if (st.label) sv.append(el('div', { style: 'margin-top:4px' }, el('b', { textContent: st.label })));
+    if (st.reason) sv.append(el('div', { className: 'mute', style: 'font-size:13px', textContent: st.reason }));
+  } else sv.append('--');
+  box.append(kv('問政類型', sv));
+  return box;
+}
+// 專業資格與作品：證照、事務所／公司、作品案件、全國建管入口網
+function proEl(w) {
+  const box = el('div'), p = w?.pro || {}, c = p.company || {}, rg = w?.registry;
+  const lv = el('div');
+  if (has(p.licenses)) for (const x of p.licenses) lv.append(el('div', {}, el('b', { textContent: x.kind || '' }), x.number ? '　' + x.number : '', x.status ? el('span', { className: 'mute', textContent: '　' + x.status }) : '', ' ', A(x.url)));
+  if (rg && has(rg.items)) for (const x of rg.items) lv.append(el('div', {}, el('b', { textContent: x.kind }), x.number ? '　' + x.number : '', el('span', { className: 'mute', textContent: [x.status, x.detail].filter(Boolean).map(t => '　' + t).join('') }), el('span', { className: 'pill', style: 'margin-left:4px', textContent: '官方' })));
+  if (!lv.childNodes.length) lv.append('--');
+  box.append(kv('證照登記', lv));
+  const cv = el('div');
+  if (c.name) cv.append(el('div', {}, el('b', { textContent: c.name }), ' ', A(c.url)), el('div', { className: 'mute', textContent: [c.grade, c.tax_id ? '統編 ' + c.tax_id : '', c.owner ? '負責人 ' + c.owner : '', c.address].filter(Boolean).join('｜') }));
+  else cv.append('--');
+  box.append(kv(w?.category === '專業機構及廠商' ? '公司' : '事務所', cv));
+  const wv = el('div');
+  if (has(p.works)) for (const x of p.works) wv.append(el('div', { style: 'margin-bottom:3px' }, el('span', { className: 'mute', textContent: (x.year || '') + '　' }), x.name || '', x.role ? el('span', { className: 'pill', style: 'margin-left:4px', textContent: x.role }) : '', x.place ? el('span', { className: 'mute', textContent: '　' + x.place }) : '', ' ', A(x.url)));
+  else wv.append('--');
+  box.append(kv('作品案件', wv));
+  if (rg) {
+    const r = el('div', {}, el('div', { className: 'mute', style: 'font-size:13px', textContent: rg.status || '' }));
+    if (has(rg.links)) r.append(el('div', {}, ...rg.links.flatMap((l, i) => [i ? '　' : '', A(l.url, l.title)])));
+    box.append(kv('建管查詢', r));
+  }
+  return box;
+}
+const costLine = w => w?.cost ? `本次花費約 NT$${w.cost.twd}（搜尋 ${w.searches || 0} 次，上限 NT$${w.cost.budget_twd}）` : '';
 function birthInfo(b) {
   const d = String(b?.date || '').trim(), m = d.match(/^(\d{4})(?:-(\d{1,2})-(\d{1,2}))?/);
   const o = { date: d || '--', zodiac: '--', animal: '--', age: '' };
@@ -1161,9 +1227,10 @@ function birthInfo(b) {
 }
 const birthLine = b => { const o = birthInfo(b); return `生日 ${o.date}${o.age ? '（' + o.age + '）' : ''}｜星座 ${o.zodiac}｜生肖 ${o.animal}`; };
 function profileEl(pf) {
-  if (!pf || !pf.enough) return null;
+  if (!pf || (!pf.enough && !pf.background)) return null;
   const box = el('div', { className: 'prof' }, el('h3', { textContent: '人物側寫' }));
   if (pf.summary) box.append(el('div', { textContent: pf.summary }));
+  if (pf.background) box.append(el('div', { style: 'margin-top:6px' }, el('b', { textContent: '背景推論：' }), pf.background));
   if ((pf.traits || []).length) {
     const ul = el('ul');
     for (const t of pf.traits) {
@@ -1206,6 +1273,7 @@ function webEl(w, opt = {}) {
   if (!w) return box;
   const low = w.match === '低' || w.match === '查無資料';
   box.append(el('div', { style: 'margin-top:8px' }, el('span', { className: 'lv' + (low ? ' low' : ''), textContent: w.match === '查無資料' ? '查無資料' : '同一人把握：' + w.match }),
+    w.category && w.category !== '其他' ? el('span', { className: 'lv', textContent: w.category }) : '',
     el('span', { className: 'mute', textContent: (w.at || '') + ' 查詢' })));
   if (w.match_note) box.append(el('div', { className: 'mute', style: 'margin-top:4px', textContent: w.match_note }));
   box.append(el('div', { style: 'margin-top:6px' }, el('b', { textContent: '現職：' }), w.current || '--'));
@@ -1214,6 +1282,11 @@ function webEl(w, opt = {}) {
   if (w.birthday?.url) br.append(' ', el('a', { href: w.birthday.url, target: '_blank', rel: 'noopener noreferrer', textContent: '來源' }));
   box.append(br, el('div', { style: 'margin-top:4px' }, el('b', { textContent: '星座：' }), bi.zodiac, el('b', { textContent: '　生肖：' }), bi.animal));
   if (!opt.noSocial) { box.append(el('div', { className: 'f', textContent: '社群帳號' })); box.append(socialEl(socialOf(w))); }
+  if (!opt.noExtra && !opt.short) {
+    if (w.family?.summary || w.party?.current) box.append(kv('家庭背景', el('div', {}, w.family?.summary || '--', ' ', A(w.family?.url))), kv('黨籍', w.party?.current || '--'));
+    if (isPol(w)) { box.append(el('div', { className: 'f', textContent: '從政資料' })); box.append(politicsEl(w)); }
+    if (isPro(w)) { box.append(el('div', { className: 'f', textContent: '專業資格與作品' })); box.append(proEl(w)); }
+  }
   if (w.summary) box.append(el('div', { className: 'pre note', textContent: w.summary }));
   const pf = profileEl(w.profile);
   if (pf && !opt.short && !opt.noProfile) box.append(pf);
@@ -1238,6 +1311,7 @@ function webEl(w, opt = {}) {
     const ul = el('ul'); for (const s of w.sources) ul.append(el('li', {}, el('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', textContent: s.title || s.url })));
     d.append(ul); box.append(d);
   }
+  if (w.cost) box.append(el('div', { className: 'mute', style: 'margin-top:6px;font-size:12px', textContent: costLine(w) }));
   box.append(el('div', { className: 'mute', style: 'margin-top:6px;font-size:12px', textContent: '由 AI 依網路搜尋結果整理，可能有誤或同名誤認，重要資訊請點來源確認。' }));
   return box;
 }
@@ -1300,6 +1374,9 @@ function renderBasic(e) {
   const bd = el('div', {}, bi.date + (bi.age ? '（' + bi.age + '）' : ''), el('span', { className: 'mute', textContent: bi.date !== '--' ? ' ' + src : '' }));
   if (!e.prof?.bday && e.prof?.web?.birthday?.url) bd.append(' ', el('a', { href: e.prof.web.birthday.url, target: '_blank', rel: 'noopener noreferrer', textContent: '來源' }));
   b.append(kv('生日', bd), kv('星座', bi.zodiac), kv('生肖', bi.animal));
+  const w = e.prof?.web;
+  if (w?.category) b.append(kv('類別', w.category));
+  if (w) b.append(kv('黨籍', w.party?.current || '--'), kv('家庭背景', el('div', {}, w.family?.summary || '--', ' ', A(w.family?.url))));
   $('pBdEdit').classList.add('hide'); $('pBasic').classList.remove('hide');
 }
 $('btnBdEdit').onclick = () => { const e = ents.get(curPerson); if (!e) return; $('bdIn').value = e.prof.bday || ''; $('pBdEdit').classList.remove('hide'); $('pBasic').classList.add('hide'); $('bdIn').focus(); };
@@ -1347,11 +1424,20 @@ function renderContact(e) {
   };
   box.append(btn); b.append(box);
 }
+function renderExtra(e) {
+  const w = e.prof?.web, pol = isPol(w), pro = isPro(w);
+  $('pPolCard').classList.toggle('hide', !pol); $('pProCard').classList.toggle('hide', !pro);
+  $('pPol').textContent = ''; $('pPro').textContent = '';
+  if (pol) $('pPol').append(politicsEl(w));
+  if (pro) $('pPro').append(proEl(w));
+}
 function renderProfile(e) {
   const b = $('pProfile'); b.textContent = '';
   const pf = profileEl(e.prof?.web?.profile);
   if (pf) { pf.querySelector('h3')?.remove(); b.append(pf); }
   else b.append(el('p', { className: 'mute', textContent: e.prof?.web ? '--（公開事例不足，暫不整理側寫）' : '--（按下方「查最新資訊」後，公開事例足夠時會自動整理）' }));
+  const fl = folkLine(birthInfo(bdayOf(e)));
+  if (fl) b.append(el('div', { className: 'mute', style: 'margin-top:8px;font-size:13px', textContent: fl }));
 }
 
 // 轉成名片：開「確認名片」畫面（沒有照片），存檔後建立 Google 聯絡人與名片紀錄
@@ -1387,7 +1473,7 @@ function renderWeb(e) {
   const w = e.prof.web;
   if (!w) { if (!run) b.append(el('p', { className: 'mute', textContent: '還沒查過。會用姓名、單位、職稱上網搜尋現職、近況與學經歷，不會送出備註。' })); return; }
   if (e.prof.pending) b.append(el('p', { className: 'note', textContent: '這份網路資訊是從「名片」頁帶過來的，正在跟名片一起存檔，不用再查一次。' }));
-  b.append(webEl(w, { noProfile: true, noSocial: true }));
+  b.append(webEl(w, { noProfile: true, noSocial: true, noExtra: true }));
   const addE = mergeCv(e.prof.edu, w.education).length - e.prof.edu.length, addX = mergeCv(e.prof.exp, w.experience).length - e.prof.exp.length;
   if (addE + addX > 0) {
     const btn = el('button', { type: 'button', className: 'ghost small', style: 'margin-top:8px', textContent: `把查到的學經歷加入履歷（新增 ${addE + addX} 筆）` });
@@ -1731,7 +1817,7 @@ async function openPerson(key, from, keepScroll) {
   if (pw) e.prof = Object.assign({}, e.prof, { web: pw.web, pending: true,
     edu: e.prof.edu.length || !pw.cv ? e.prof.edu : pw.web.education || [], exp: e.prof.exp.length || !pw.cv ? e.prof.exp : pw.web.experience || [] });
   else if (e.prof.pending && !pendWebs.has(norm(e.name))) e.prof = Object.assign({}, e.prof, { web: null, pending: false });
-  renderBasic(e); renderContact(e); renderCv(e); renderProfile(e); renderWeb(e);
+  renderBasic(e); renderContact(e); renderCv(e); renderProfile(e); renderWeb(e); renderExtra(e);
   renderRels(e);
   renderOrgs(e);
 

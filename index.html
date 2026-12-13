@@ -105,7 +105,15 @@ a{color:var(--brand)}
 .prof ul{margin:4px 0;padding-left:20px}
 .prof .ev{color:var(--mute);font-size:13px}
 .kv{display:flex;gap:10px;margin-top:6px}
-.kv>b{flex:0 0 3.5em;color:var(--mute);font-weight:500}
+.kv>b{flex:0 0 4.6em;color:var(--mute);font-weight:500}
+.tbl{border-collapse:collapse;width:100%;font-size:13px}
+.tbl th,.tbl td{border-bottom:1px solid var(--line,#ddd);padding:3px 4px;text-align:left;vertical-align:top}
+.tbl th{color:var(--mute);font-weight:500}
+.bar{display:flex;align-items:center;gap:6px;margin:2px 0;font-size:13px}
+.bar>span{flex:0 0 4.5em}
+.bar>i{flex:1;height:8px;border-radius:4px;background:var(--bg);overflow:hidden}
+.bar>i>b{display:block;height:100%;background:var(--acc)}
+.bar>em{flex:0 0 2.2em;font-style:normal;color:var(--mute);text-align:right}
 .kv>div{flex:1;min-width:0;overflow-wrap:anywhere}
 .webbox{margin-top:14px;padding:10px;border:1px dashed var(--line,#ccc);border-radius:10px}
 .web .lv{display:inline-block;border-radius:6px;padding:1px 8px;font-size:13px;background:var(--bg);margin-right:6px}
@@ -339,6 +347,14 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
       <h2>聯絡資料</h2>
       <div id="pContact"></div>
     </div>
+    <div class="card hide" id="pPolCard">
+      <h2>從政資料</h2>
+      <div id="pPol"></div>
+    </div>
+    <div class="card hide" id="pProCard">
+      <h2>專業資格與作品</h2>
+      <div id="pPro"></div>
+    </div>
     <div class="card">
       <div class="row" style="margin:0"><h2 class="grow" style="margin:0">個人履歷</h2><button class="ghost small" type="button" id="btnCvEdit">編輯</button></div>
       <div id="pCv"></div>
@@ -485,7 +501,7 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
   <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
   <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
 </div>
-<script src="config.js?v=2.8.0"></script>
-<script src="app.js?v=2.8.0"></script>
+<script src="config.js?v=2.9.0"></script>
+<script src="app.js?v=2.9.0"></script>
 </body>
 </html>

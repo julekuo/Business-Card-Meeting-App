@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.7.0';
+const SCRIPT_VERSION = '2.8.0';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -365,13 +365,23 @@ const WEB_PROMPT = [
   '7. 社群帳號（Facebook、Instagram、Threads，及 X、LinkedIn、YouTube）：只收確定是本人「公開」經營的帳號或粉絲專頁，',
   '   例如官方網站、機關或議會頁面、新聞報導連結到的帳號，或帳號名稱與簡介明確寫出相同姓名與職稱。只憑同名就對上的不要收；找不到或無法確認就不填。',
   '   一般民眾的私人帳號不要收。',
-  '8. 全部用繁體中文；人名、單位名照原文。'
+  '8. 先判斷類別：民意代表（議員、立委、鄉鎮市長、民代參選人）、建築師及技師、專業機構及廠商（營造業、室內裝修業、公寓大廈管理維護公司、昇降或機械停車設備廠商、公安檢查機構等）、其他。',
+  '9. 家庭背景：只收公開報導、且與公共角色或事業有關的部分，例如政治世家（父母、親屬曾任公職）、家族企業、地方派系淵源。',
+  '   不收未成年子女、配偶或親屬的私生活、婚姻、健康、財務糾紛。找不到就不填。',
+  '10. 政黨：只寫公開紀錄的黨籍與變化（入黨、退黨、轉換、以無黨籍參選、黨內職務），附年份與來源；不是政治人物的，不要推測他的政治立場。',
+  '11. 民意代表另查：近兩屆選舉（年份、選區、得票數、得票率、當選與否，以中選會資料或正式報導為準）、',
+  '    質詢與提案關注的議題（每項附具體事例）、問政類型判斷：民眾服務（親民、選區服務、陳情協調）、政策提案（法規、預算、監督質詢）、創新政見（新議題、新做法）三面向各 0–5 分並說明依據。',
+  '12. 建築師及技師：查開業事務所、證照（建築師證書、開業證書、技師科別與簽證登記）、代表作品或設計監造案件（年份、名稱、角色、地點）、得獎。',
+  '    專業機構及廠商：查公司名稱、統一編號、負責人、登記類別與等級（例如營造業甲等）、主要承攬工程或案件。',
+  '    可用來源：公司或事務所官網、建築師公會與技師公會名錄、經濟部商工登記、政府電子採購網決標公告、得獎與新聞報導。',
+  '    內政部國土管理署全國建管入口網需要驗證碼，不要嘗試代填或繞過，查不到就留空。',
+  '13. 全部用繁體中文；人名、單位名照原文。'
 ].join('\n');
 
 const WEB_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'org', 'title', 'social', 'match', 'match_note', 'summary', 'current', 'birthday', 'profile', 'news', 'education', 'experience', 'sources'],
+  required: ['name', 'org', 'title', 'category', 'family', 'party', 'politics', 'pro', 'social', 'match', 'match_note', 'summary', 'current', 'birthday', 'profile', 'news', 'education', 'experience', 'sources'],
   properties: {
     name: { type: 'string' },
     org: { type: 'string' },
@@ -393,6 +403,38 @@ const WEB_SCHEMA = {
         website: { type: 'string' }
       }
     },
+    category: { type: 'string', enum: ['民意代表', '建築師及技師', '專業機構及廠商', '其他'] },
+    family: { type: 'object', additionalProperties: false, required: ['summary', 'url'], properties: { summary: { type: 'string' }, url: { type: 'string' } } },
+    party: {
+      type: 'object', additionalProperties: false, required: ['current', 'history'],
+      properties: {
+        current: { type: 'string' },
+        history: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['period', 'party', 'note', 'url'],
+          properties: { period: { type: 'string' }, party: { type: 'string' }, note: { type: 'string' }, url: { type: 'string' } } } }
+      }
+    },
+    politics: {
+      type: 'object', additionalProperties: false, required: ['elections', 'issues', 'style'],
+      properties: {
+        elections: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['year', 'name', 'district', 'votes', 'rate', 'result', 'url'],
+          properties: { year: { type: 'string' }, name: { type: 'string' }, district: { type: 'string' }, votes: { type: 'string' }, rate: { type: 'string' }, result: { type: 'string' }, url: { type: 'string' } } } },
+        issues: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['topic', 'detail', 'url'],
+          properties: { topic: { type: 'string' }, detail: { type: 'string' }, url: { type: 'string' } } } },
+        style: { type: 'object', additionalProperties: false, required: ['service', 'policy', 'innovation', 'label', 'reason'],
+          properties: { service: { type: 'integer' }, policy: { type: 'integer' }, innovation: { type: 'integer' }, label: { type: 'string' }, reason: { type: 'string' } } }
+      }
+    },
+    pro: {
+      type: 'object', additionalProperties: false, required: ['licenses', 'company', 'works'],
+      properties: {
+        licenses: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'number', 'status', 'url'],
+          properties: { kind: { type: 'string' }, number: { type: 'string' }, status: { type: 'string' }, url: { type: 'string' } } } },
+        company: { type: 'object', additionalProperties: false, required: ['name', 'tax_id', 'owner', 'grade', 'address', 'url'],
+          properties: { name: { type: 'string' }, tax_id: { type: 'string' }, owner: { type: 'string' }, grade: { type: 'string' }, address: { type: 'string' }, url: { type: 'string' } } },
+        works: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['year', 'name', 'role', 'place', 'url'],
+          properties: { year: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' }, place: { type: 'string' }, url: { type: 'string' } } } }
+      }
+    },
     social: {
       type: 'array',
       items: {
@@ -411,10 +453,11 @@ const WEB_SCHEMA = {
     },
     profile: {
       type: 'object', additionalProperties: false,
-      required: ['enough', 'summary', 'traits', 'tips'],
+      required: ['enough', 'summary', 'background', 'traits', 'tips'],
       properties: {
         enough: { type: 'boolean' },
         summary: { type: 'string' },
+        background: { type: 'string' },
         traits: {
           type: 'array',
           items: {
@@ -477,14 +520,16 @@ function research_(p, today) {
     p.known ? '已知學經歷：\n' + String(p.known).slice(0, 2000) : '',
     p.last ? '上次查詢（' + (p.lastAt || '') + '）摘要：' + String(p.last).slice(0, 1000) + '\n這次請著重上次之後的新消息。' : ''
   ].filter(function (x) { return x; }).join('\n');
-  const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 7,
+  const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: Math.max(2, Math.min(8, Math.floor(budgetUsd_() / 0.016))),
     user_location: { type: 'approximate', country: 'TW', timezone: 'Asia/Taipei' } }];
   const messages = [{ role: 'user', content: '今天是 ' + (today || '') + '。\n' + WEB_PROMPT + '\n\n查詢對象：\n' + who +
-    '\n\n請先搜尋（現職與近況、公開的辦公室或服務處聯絡方式、學經歷、公開簡介中的生日、能看出處事風格的發言或事例、本人公開的 Facebook／Instagram／Threads 等社群帳號），再用條列寫出你找到的內容，每點附上來源網址。' }];
+    '\n\n請先判斷類別，再搜尋（現職與近況、公開的辦公室或服務處聯絡方式、學經歷、公開簡介中的生日、能看出處事風格的發言或事例、本人公開的 Facebook／Instagram／Threads 等社群帳號、公開報導的家庭背景；民意代表另查黨籍變化、選舉得票、質詢與提案議題；建築專業另查證照、事務所或公司登記、作品或案件）。搜尋次數有限，請合併關鍵字、優先找能一次涵蓋多項的頁面（例如議會個人頁、維基百科、公司官網），再用條列寫出你找到的內容，每點附上來源網址。' }];
   // 第一步：讓 Claude 搜尋並寫出整理（伺服器端工具，可能要接續 pause_turn）
   let data, found = [], notes = [], searches = 0;
+  const cost = { usd: 0 }, budget = budgetUsd_();
   for (let i = 0; i < 4; i++) {
     data = callClaude_({ model: model_(), max_tokens: 8000, output_config: { effort: 'low' }, tools: tools, messages: messages });
+    addCost_(cost, data);
     const st = data.usage && data.usage.server_tool_use;
     searches += (st && st.web_search_requests) || 0;
     (data.content || []).forEach(function (b) {
@@ -494,6 +539,7 @@ function research_(p, today) {
       }
     });
     if (data.stop_reason !== 'pause_turn') break;
+    if (cost.usd > budget * 0.7) break; // 接近預算上限：用已查到的資料整理
     messages.push({ role: 'assistant', content: data.content });
   }
   if (data.stop_reason === 'refusal') throw new Error('ai_refused');
@@ -501,19 +547,24 @@ function research_(p, today) {
   found = found.filter(function (r) { if (seen[r.url]) return false; seen[r.url] = 1; return true; }).slice(0, 40);
   // 第二步：整理成固定格式（不用工具，只用上一步的內容）
   const data2 = callClaude_({
-    model: model_(), max_tokens: 10000,
+    model: model_(), max_tokens: 16000,
     output_config: { effort: 'low', format: { type: 'json_schema', schema: WEB_SCHEMA } },
     messages: [{ role: 'user', content: '今天是 ' + (today || '') + '。以下是針對這個人的網路搜尋整理，請轉成指定格式。\n' +
       '查詢對象：\n' + who + '\n\n搜尋整理：\n' + notes.join('\n').slice(0, 20000) +
       '\n\n可用的來源網址（url 只能從這裡選，沒有就留空）：\n' +
       found.map(function (r) { return '- ' + r.title + ' ' + r.url + (r.age ? '（' + r.age + '）' : ''); }).join('\n') +
       '\n\n欄位說明：name、org、title 是查到的這個人的姓名、目前單位與職稱；contact 只填來源公開的公務聯絡方式（辦公室或服務處電話 label 填 work、傳真 fax、公務 Email、辦公地址、官方網站），沒有就留空；birthday.date 寫 YYYY-MM-DD 或只寫 YYYY，沒有公開來源就留空，url 寫來源；' +
-      'profile 是處事風格側寫：enough 表示有沒有至少三則具體公開事例可支持，summary 兩三句概述，traits 每點寫特質、事例與來源 url（最多 6 點），tips 與他開會或溝通時的建議（最多 4 點）；資訊不足時 enough 填 false，其他留空；' +
+      'category 是類別；family.summary 公開報導的家庭背景一兩句（只限與公共角色或事業相關），url 來源；party.current 目前黨籍（非政治人物或無資料留空），party.history 黨籍變化（period、party、note 說明、url）；' +
+      'politics 只有民意代表才填：elections 選舉紀錄（year、name 例如「2022 臺中市議員選舉」、district 選區、votes 得票數、rate 得票率含 %、result 當選／落選、url），最新在前最多 4 筆；issues 質詢與提案關注議題（topic 議題、detail 具體事例一句、url），最多 6 項；' +
+      'style 問政類型：service 民眾服務（親民）、policy 政策提案、innovation 創新政見，各 0 到 5 的整數，label 一句類型名稱（例如「選區服務型，兼重預算監督」），reason 依據；不是民意代表就全部留空、分數填 0；' +
+      'pro 只有建築師及技師、專業機構及廠商才填：licenses 證照或登記（kind 例如「建築師開業證書」「結構技師」「營造業甲等」、number 證號、status 狀態或有效期限、url），company 事務所或公司（name、tax_id 統一編號、owner 負責人、grade 等級或類別、address、url），works 作品或承攬案件（year、name、role 例如設計、監造、承造、place、url），最多 8 件；' +
+      'profile 是處事風格側寫：enough 表示有沒有至少三則具體公開事例可支持，summary 兩三句概述，background 依家庭背景、學歷、經歷、黨籍變化推論他的養成與立場脈絡（兩三句，明寫是推論），traits 每點寫特質、事例與來源 url（最多 6 點），tips 與他開會或溝通時的建議（最多 4 點）；資訊不足時 enough 填 false，其他留空；' +
       'match 是查到的資料與查詢對象為同一人的把握；match_note 說明依據或疑點；summary 三到五句話的人物概述；' +
       'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 只寫年份或屆次，例如「2018–2022」「2020 起」「第16屆」，不知道就留空；text 只寫單位與職稱或學校系所學位，例如「臺中市議會 議員（北屯區）」，不要寫成句子；不確定的只在最後加「（待確認）」，不要寫「舊資料，現況待確認」；最新在前，各最多 12 筆）；' +
       'social 是確定為本人公開經營的社群帳號（platform 平台、account 帳號或專頁名稱、url 帳號首頁網址、note 確認依據，例如「議會網站連結」「粉專簡介寫明現職」）；無法確認就不要列；' +
       'sources 主要參考來源（最多 8 個）。查無資料時 match 填「查無資料」，其他欄位留空。' }]
   });
+  addCost_(cost, data2);
   if (data2.stop_reason === 'refusal') throw new Error('ai_refused');
   if (data2.stop_reason === 'max_tokens') throw new Error('ai_truncated');
   const out = JSON.parse((data2.content || []).filter(function (b) { return b.type === 'text'; })
@@ -524,6 +575,11 @@ function research_(p, today) {
   if (!ok[out.birthday.url]) out.birthday = { date: '', url: '' }; // 生日沒有真實來源就不採用
   out.profile.traits.forEach(function (t) { if (!ok[t.url]) t.url = ''; });
   out.sources = out.sources.filter(function (s) { return ok[s.url]; });
+  const fix = function (o) { if (o && o.url && !ok[o.url]) o.url = ''; };
+  fix(out.family); (out.party.history || []).forEach(fix);
+  (out.politics.elections || []).forEach(fix); (out.politics.issues || []).forEach(fix);
+  (out.pro.licenses || []).forEach(fix); fix(out.pro.company); (out.pro.works || []).forEach(fix);
+  ['service', 'policy', 'innovation'].forEach(function (k) { out.politics.style[k] = Math.max(0, Math.min(5, Math.round(+out.politics.style[k] || 0))); });
   // 社群帳號：網址要出現在搜尋結果（或搜尋結果是該帳號底下的頁面），且網域要對得上平台
   const HOST = { Facebook: /(^|\.)(facebook|fb)\.com$/, Instagram: /(^|\.)instagram\.com$/, Threads: /(^|\.)threads\.(net|com)$/,
     X: /(^|\.)(x|twitter)\.com$/, LinkedIn: /(^|\.)linkedin\.com$/, YouTube: /(^|\.)youtube\.com$/ };
@@ -541,7 +597,65 @@ function research_(p, today) {
   });
   out.model = data2.model;
   out.searches = searches;
+  if (out.category === '建築師及技師' || out.category === '專業機構及廠商') out.registry = registry_(out, name);
+  out.cost = { usd: Math.round(cost.usd * 10000) / 10000, twd: Math.round(cost.usd * fx_() * 10) / 10, budget_twd: Math.round(budget * fx_() * 10) / 10 };
   return out;
+}
+
+// 費用估算：依模型牌價（美元／百萬 token）與網路搜尋每次 0.01 美元
+const PRICE = { 'claude-haiku-5-5': [0.10, 0.50], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20], 'claude-haiku-4-5': [1, 5], 'claude-sonnet-5': [2, 10] };
+function addCost_(cost, data) {
+  const u = data.usage || {}, pr = PRICE[String(data.model || model_()).replace(/-\d{8}$/, '')] || [1, 5];
+  const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+  const k = (/haiku-5-5/.test(data.model || '') && inTok > 100000) ? 5 : 1; // Haiku 5.5 超過 10 萬 token 的提示另計
+  cost.usd += ((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1) * pr[0] * k / 1e6
+    + (u.output_tokens || 0) * pr[1] * k / 1e6 + ((u.server_tool_use && u.server_tool_use.web_search_requests) || 0) * 0.01;
+}
+function fx_() { return +prop_('FX_TWD') || 32; }
+function budgetUsd_() { return (+prop_('BUDGET_TWD') || 3) / fx_(); }
+
+// 全國建管入口網 OpenData（免驗證碼的公開 API）。網站常拒絕自動連線，被拒時只回傳人工查詢連結。
+const NLMA = 'https://cloudbm.nlma.gov.tw/EIX/RSAPI/V1/opendata/';
+function registry_(out, name) {
+  const pro = out.category === '建築師及技師';
+  const comp = (out.pro && out.pro.company && out.pro.company.name) || out.org || '';
+  const q = pro
+    ? [['ars', 'name', name, '建築師登記'], ['arso', 'name', name, '建築師開業'], ['etr', 'name', name, '技師簽證登記']]
+    : [['cim', 'compname', comp, '營造業'], ['iri', 'compname', comp, '室內裝修業'], ['lem', 'compname', comp, '昇降設備廠商'],
+       ['mpm', 'compname', comp, '機械停車設備廠商'], ['amc', 'compname', comp, '公寓大廈管理維護公司'], ['bsa', 'compname', comp, '公安檢查機構']];
+  const links = pro
+    ? [['建築師登記查詢', 'https://cloudbm.nlma.gov.tw/CPTL/cpt0401m.do'], ['建築師開業查詢', 'https://cloudbm.nlma.gov.tw/CPTL/cpt0412m.do'],
+       ['專業工程技師查詢', 'https://cloudbm.nlma.gov.tw/CPTL/cpt0411m.do'], ['建築工程履歷（設計人）', 'https://cloudbm.nlma.gov.tw/CPTL/cpt0416mP02.do']]
+    : [['營造業資訊', 'https://cloudbm.nlma.gov.tw/CPTL/getParamsCpt05Action.do'], ['建築行為人（公司／機構）', 'https://cloudbm.nlma.gov.tw/CPTL/cpt0602m.do'],
+       ['建築工程履歷（承造人）', 'https://cloudbm.nlma.gov.tw/CPTL/cpt0416mP04.do']];
+  const res = { status: '', items: [], links: links.map(function (l) { return { title: l[0], url: l[1] }; }) };
+  const kw = String(q[0][2] || '').trim();
+  if (!kw) { res.status = '沒有可查的姓名或公司名稱'; return res; }
+  let rs;
+  try {
+    rs = UrlFetchApp.fetchAll(q.map(function (x) {
+      return { url: NLMA + x[0] + '?start=1&' + x[1] + '=' + encodeURIComponent(String(x[2]).trim()), muteHttpExceptions: true };
+    }));
+  } catch (e) { res.status = '無法連線，請用下方連結人工查詢'; return res; }
+  let rejected = 0;
+  rs.forEach(function (r, i) {
+    let j; try { j = JSON.parse(r.getContentText()); } catch (e) { rejected++; return; }
+    const key = Object.keys(j || {})[0]; let arr = key ? j[key] : [];
+    if (!Array.isArray(arr)) arr = arr ? [arr] : [];
+    arr.forEach(function (o) {
+      const v = function () { for (let a = 0; a < arguments.length; a++) { const t = o[arguments[a]]; if (t) return String(t); } return ''; };
+      const who = v('姓名', '建築師姓名', '專業機構名稱', '營造業名稱', '廠商名稱', '公司名稱');
+      if (pro ? who !== kw : who.indexOf(kw) < 0 && kw.indexOf(who) < 0) return;
+      res.items.push({ kind: q[i][3], name: who,
+        number: v('證書字號', '開業證書完整字號', '登記證號碼', '登記證號', '認可證號'),
+        status: [v('登記現況', '申請或登記事由', '最近申請事項', '登記事項'), v('有效期限', '證書有效期限', '認可證有效期限')].filter(String).join('，'),
+        detail: [v('事務所名稱'), v('營造業等級'), v('(事務所)完整地址', '公司地址', '公司登記地址'), v('工程人員姓名')].filter(String).join('，') });
+    });
+  });
+  res.items = res.items.slice(0, 12);
+  res.status = rejected === rs.length ? '官方資料庫拒絕自動查詢，請用下方連結人工查詢（需輸入驗證碼）'
+    : res.items.length ? '已從全國建管入口網 OpenData 查到' : '全國建管入口網 OpenData 查無相符資料';
+  return res;
 }
 
 function callClaude_(req) {
