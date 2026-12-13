@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.6.1';
+const SCRIPT_VERSION = '2.7.0';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -362,13 +362,16 @@ const WEB_PROMPT = [
   '5. 生日：只採用官方簡介、議會或機關網站、維基百科、正式報導等公開來源明載的出生日期（只有年份就只寫年份），並記下來源網址；找不到就留空，不要推算。',
   '6. 處事風格側寫：從公開言行找具體事例，例如質詢或發言的重點與語氣、關注的議題、處理陳情或爭議的方式、合作對象、媒體形容。',
   '   每一點都要有事例與來源；不要做心理診斷，不要評論宗教、性傾向、健康、家庭等私人面向。事例不足三則就說資訊不足。',
-  '7. 全部用繁體中文；人名、單位名照原文。'
+  '7. 社群帳號（Facebook、Instagram、Threads，及 X、LinkedIn、YouTube）：只收確定是本人「公開」經營的帳號或粉絲專頁，',
+  '   例如官方網站、機關或議會頁面、新聞報導連結到的帳號，或帳號名稱與簡介明確寫出相同姓名與職稱。只憑同名就對上的不要收；找不到或無法確認就不填。',
+  '   一般民眾的私人帳號不要收。',
+  '8. 全部用繁體中文；人名、單位名照原文。'
 ].join('\n');
 
 const WEB_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'org', 'title', 'match', 'match_note', 'summary', 'current', 'birthday', 'profile', 'news', 'education', 'experience', 'sources'],
+  required: ['name', 'org', 'title', 'social', 'match', 'match_note', 'summary', 'current', 'birthday', 'profile', 'news', 'education', 'experience', 'sources'],
   properties: {
     name: { type: 'string' },
     org: { type: 'string' },
@@ -388,6 +391,17 @@ const WEB_SCHEMA = {
         emails: { type: 'array', items: { type: 'string' } },
         address: { type: 'string' },
         website: { type: 'string' }
+      }
+    },
+    social: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['platform', 'account', 'url', 'note'],
+        properties: {
+          platform: { type: 'string', enum: ['Facebook', 'Instagram', 'Threads', 'X', 'LinkedIn', 'YouTube', '其他'] },
+          account: { type: 'string' }, url: { type: 'string' }, note: { type: 'string' }
+        }
       }
     },
     birthday: {
@@ -466,7 +480,7 @@ function research_(p, today) {
   const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: 7,
     user_location: { type: 'approximate', country: 'TW', timezone: 'Asia/Taipei' } }];
   const messages = [{ role: 'user', content: '今天是 ' + (today || '') + '。\n' + WEB_PROMPT + '\n\n查詢對象：\n' + who +
-    '\n\n請先搜尋（現職與近況、公開的辦公室或服務處聯絡方式、學經歷、公開簡介中的生日、能看出處事風格的發言或事例），再用條列寫出你找到的內容，每點附上來源網址。' }];
+    '\n\n請先搜尋（現職與近況、公開的辦公室或服務處聯絡方式、學經歷、公開簡介中的生日、能看出處事風格的發言或事例、本人公開的 Facebook／Instagram／Threads 等社群帳號），再用條列寫出你找到的內容，每點附上來源網址。' }];
   // 第一步：讓 Claude 搜尋並寫出整理（伺服器端工具，可能要接續 pause_turn）
   let data, found = [], notes = [], searches = 0;
   for (let i = 0; i < 4; i++) {
@@ -497,6 +511,7 @@ function research_(p, today) {
       'profile 是處事風格側寫：enough 表示有沒有至少三則具體公開事例可支持，summary 兩三句概述，traits 每點寫特質、事例與來源 url（最多 6 點），tips 與他開會或溝通時的建議（最多 4 點）；資訊不足時 enough 填 false，其他留空；' +
       'match 是查到的資料與查詢對象為同一人的把握；match_note 說明依據或疑點；summary 三到五句話的人物概述；' +
       'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 只寫年份或屆次，例如「2018–2022」「2020 起」「第16屆」，不知道就留空；text 只寫單位與職稱或學校系所學位，例如「臺中市議會 議員（北屯區）」，不要寫成句子；不確定的只在最後加「（待確認）」，不要寫「舊資料，現況待確認」；最新在前，各最多 12 筆）；' +
+      'social 是確定為本人公開經營的社群帳號（platform 平台、account 帳號或專頁名稱、url 帳號首頁網址、note 確認依據，例如「議會網站連結」「粉專簡介寫明現職」）；無法確認就不要列；' +
       'sources 主要參考來源（最多 8 個）。查無資料時 match 填「查無資料」，其他欄位留空。' }]
   });
   if (data2.stop_reason === 'refusal') throw new Error('ai_refused');
@@ -509,6 +524,21 @@ function research_(p, today) {
   if (!ok[out.birthday.url]) out.birthday = { date: '', url: '' }; // 生日沒有真實來源就不採用
   out.profile.traits.forEach(function (t) { if (!ok[t.url]) t.url = ''; });
   out.sources = out.sources.filter(function (s) { return ok[s.url]; });
+  // 社群帳號：網址要出現在搜尋結果（或搜尋結果是該帳號底下的頁面），且網域要對得上平台
+  const HOST = { Facebook: /(^|\.)(facebook|fb)\.com$/, Instagram: /(^|\.)instagram\.com$/, Threads: /(^|\.)threads\.(net|com)$/,
+    X: /(^|\.)(x|twitter)\.com$/, LinkedIn: /(^|\.)linkedin\.com$/, YouTube: /(^|\.)youtube\.com$/ };
+  const host = function (u) { const m = String(u || '').match(/^https?:\/\/([^\/?#]+)/i); return m ? m[1].toLowerCase() : ''; };
+  const base = function (u) {
+    const id = String(u || '').match(/profile\.php\?(?:.*&)?id=(\d+)/i); // Facebook 數字帳號
+    return (String(u || '').replace(/^https?:\/\/(www\.|m\.)?/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '') + (id ? '?id=' + id[1] : '')).toLowerCase();
+  };
+  const fb = found.map(function (r) { return base(r.url); });
+  out.social = (out.social || []).filter(function (x) {
+    const b = base(x.url);
+    if (!b || b.indexOf('/') < 0) return false; // 只有網域、沒有帳號的不要
+    if (HOST[x.platform] && !HOST[x.platform].test(host(x.url))) return false;
+    return fb.some(function (f) { return f === b || f.indexOf(b + '/') === 0; });
+  });
   out.model = data2.model;
   out.searches = searches;
   return out;

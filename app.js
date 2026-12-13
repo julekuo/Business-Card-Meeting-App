@@ -1,10 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.7.1';
-const SCRIPT_NEED = '2.6.1'; // 需要的 Apps Script 版本
-const APP_DATE = '2026-12-12';
+const APP_VERSION = '2.8.0';
+const SCRIPT_NEED = '2.7.0'; // 需要的 Apps Script 版本
+const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
+const APP_DATE = '2026-12-13';
 const CHANGES = [
+  'v2.8.0（2026-12-13）：名片頁網路資訊按「加入名片」後，學經歷、生日、人物側寫、最新動態都一併存入，存檔途中打開人物頁也看得到，不必重查；人物頁重新上網查詢前會先確認；網路蒐集加上 Facebook、Instagram、Threads 等本人公開社群帳號（查不到顯示「--」），加入名片時一併存進 Google 聯絡人網址（需更新 Apps Script 2.7.0）',
   'v2.7.1（2026-12-12）：名片頁網路蒐集結果的「加入名片」「只記在 App」按鈕移到結果最上方（底部也保留一組）；舊版查詢結果缺姓名時改用查詢字詞，不再隱藏按鈕',
   'v2.7.0（2026-12-12）：人物頁分為基本資料（生日可自填、星座、生肖）、聯絡資料、個人履歷、人物側寫；網路查到的公開聯絡方式可加入；網路蒐集結果與只記在 App 的人物可「轉成名片」建立 Google 聯絡人',
   'v2.6.1（2026-12-12）：人物頁加上生肖（依農曆新年計算）；生日、星座、生肖、現職查不到時顯示「--」',
@@ -657,6 +659,8 @@ async function refreshQueue() {
   const rev = cnt(its, i => i.kind === 'card' && i.status === 'review');
   const up = cnt(its, i => i.status === 'queued' || i.status === 'saving');
   const ierr = its.filter(i => i.status === 'error');
+  pendWebs.clear();
+  for (const i of its) if (i.kind === 'card' && i.web && i.status !== 'review') { const k = norm(i.data?.name || ''); if (k) pendWebs.set(k, { web: i.web, cv: i.webCv !== false }); }
   const box = $('qstat'); box.textContent = '';
   if (scan) box.append(el('span', { className: 'pill', textContent: `辨識中 ${scan} 張照片` + (token ? '' : '（等待登入）') }));
   if (rev) box.append(el('span', { className: 'pill', textContent: `待確認 ${rev} 張` }));
@@ -860,6 +864,7 @@ async function pumpSave() {
         else if (it.ops) await runOps(it);
         await DB.del('items', it.id);
         if (it.kind === 'card') await cleanupPhoto(it.photoId);
+        if (it.kind === 'card' && it.web) status(`${it.data.name || ''} 已存成名片，網路資訊、學經歷與人物側寫已一併存入`, 3000);
         buildIndex(); saveCacheSoon(); renderAll();
       } catch (e) {
         it.status = (e.login || e.net) ? 'queued' : 'error'; it.error = e.message; await DB.put('items', it);
@@ -881,7 +886,7 @@ async function saveCard(it) {
   });
   if (it.front) await step(it, 'frontId', () => upload(it.front, `${day}_${who}_正面.jpg`, store.img, 'image/jpeg'));
   if (it.back) await step(it, 'backId', () => upload(it.back, `${day}_${who}_反面.jpg`, store.img, 'image/jpeg'));
-  await step(it, 'contactId', () => (it.match && it.match !== 'new') ? updateContact(it.match, d) : createContact(d));
+  await step(it, 'contactId', () => { const so = socialOf(it.web || cardWeb.get(it.id)?.web); return (it.match && it.match !== 'new') ? updateContact(it.match, d, so) : createContact(d, so); });
   it.tagDone = it.tagDone || [];
   for (const g of it.tags || []) if (!it.tagDone.includes(g)) {
     await gfetch(PEOPLE + g + '/members:modify', { method: 'POST', json: { resourceNamesToAdd: [it.contactId] } });
@@ -910,30 +915,30 @@ async function saveCard(it) {
     await appendRows('名片', [row]); D.cards.push(row); return true;
   });
 }
-function personBody(d) {
+function personBody(d, social) {
   const b = {
     names: [{ unstructuredName: d.name || d.name_en }],
     organizations: (d.company || d.title || d.department) ? [{ name: d.company, department: d.department, title: d.title, type: 'work' }] : [],
     phoneNumbers: (d.phones || []).map(p => ({ value: p.number, type: p.label === 'fax' ? 'workFax' : p.label })),
     emailAddresses: (d.emails || []).map(v => ({ value: v, type: 'work' })),
     addresses: d.address ? [{ formattedValue: d.address, type: 'work' }] : [],
-    urls: d.website ? [{ value: d.website, type: 'work' }] : []
+    urls: [...(d.website ? [{ value: d.website, type: 'work' }] : []), ...(social || []).map(x => ({ value: x.url, type: x.platform || 'profile' }))]
   };
   if (d.name && d.name_en) b.nicknames = [{ value: d.name_en }];
   return b;
 }
-async function createContact(d) {
-  const b = personBody(d);
+async function createContact(d, social) {
+  const b = personBody(d, social);
   b.biographies = [{ value: `由名片 App 建立 ${today()}` + (d.other ? '\n' + d.other : ''), contentType: 'TEXT_PLAIN' }];
   const r = await gfetch(PEOPLE + 'people:createContact?personFields=names', { method: 'POST', json: b });
   contacts.push(Object.assign(r, { nicknames: b.nicknames, phoneNumbers: b.phoneNumbers, emailAddresses: b.emailAddresses, organizations: b.organizations, addresses: b.addresses, memberships: [] }));
   return r.resourceName;
 }
 // 從名片合併：只補上新的電話、Email、地址、網址；單位職稱換成最新名片；姓名與備註不動
-async function updateContact(rn, d) {
+async function updateContact(rn, d, social) {
   const fields = 'phoneNumbers,emailAddresses,organizations,addresses,urls';
   const p = await gfetch(PEOPLE + rn + '?personFields=' + fields);
-  const n = personBody(d);
+  const n = personBody(d, social);
   const have = (arr, key, f) => new Set((arr || []).map(x => f(x[key])));
   const ph = have(p.phoneNumbers, 'value', digits), em = have(p.emailAddresses, 'value', x => String(x).toLowerCase());
   const ad = have(p.addresses, 'formattedValue', norm), ur = have(p.urls, 'value', x => String(x).toLowerCase());
@@ -1089,13 +1094,19 @@ function mergeCv(list, add) {
   return out;
 }
 // 寫入「人物履歷」一列：保留沒改到的欄位
+// 試算表一格上限 50,000 字，太長時先刪新聞內文、再刪來源與舊新聞
+function webJson(w) {
+  let j = JSON.stringify(w); if (j.length < 45000) return j;
+  const x = JSON.parse(j); (x.news || []).forEach(n => { n.text = ''; }); j = JSON.stringify(x); if (j.length < 45000) return j;
+  x.sources = (x.sources || []).slice(0, 3); x.news = (x.news || []).slice(0, 4); return JSON.stringify(x).slice(0, 49000);
+}
 function profOp(pid, patch) {
   const old = D.profs.find(r => r[0] === pid) || [pid, '[]', '[]', '', '', '', ''];
   const row = padRow(old, 7);
   if (patch.bday !== undefined) row[6] = patch.bday;
   if (patch.edu) row[1] = JSON.stringify(patch.edu);
   if (patch.exp) row[2] = JSON.stringify(patch.exp);
-  if (patch.web) { row[3] = JSON.stringify(patch.web); row[4] = patch.web.at; }
+  if (patch.web) { row[3] = webJson(patch.web); row[4] = patch.web.at || ''; }
   row[5] = nowStr();
   return { s: '人物履歷', t: 'upsert', row };
 }
@@ -1167,6 +1178,29 @@ function profileEl(pf) {
   return box;
 }
 const webErr = e => e.login ? 'Google 登入已過期，請重新登入後再查' : e.message;
+// 社群帳號：Facebook、Instagram、Threads 固定列出，查不到顯示「--」
+const SOC = ['Facebook', 'Instagram', 'Threads'];
+const SOC_HOST = { Facebook: /(^|\.)(facebook|fb)\.com$/, Instagram: /(^|\.)instagram\.com$/, Threads: /(^|\.)threads\.(net|com)$/ };
+function socHost(u) { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } }
+function socialOf(w, contact) {
+  const list = (w?.social || []).filter(x => x && /^https?:\/\//.test(x.url || ''));
+  for (const u of contact?.urls || []) {
+    const h = socHost(u.value || ''), pf = SOC.find(k => SOC_HOST[k].test(h));
+    if (pf && !list.some(x => x.url.toLowerCase() === String(u.value).toLowerCase())) list.push({ platform: pf, account: '', url: u.value, note: '' });
+  }
+  return list;
+}
+function socialEl(list) {
+  const box = el('div');
+  const link = x => el('div', {}, el('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', textContent: x.account || x.url.replace(/^https?:\/\/(www\.)?/, '') }), x.note ? el('span', { className: 'mute', textContent: '　' + x.note }) : '');
+  for (const k of SOC) {
+    const xs = list.filter(x => x.platform === k);
+    const v = el('div'); if (xs.length) xs.forEach(x => v.append(link(x))); else v.append('--');
+    box.append(kv(k, v));
+  }
+  for (const x of list.filter(x => !SOC.includes(x.platform))) box.append(kv(x.platform || '其他', link(x)));
+  return box;
+}
 function webEl(w, opt = {}) {
   const box = el('div', { className: 'web' });
   if (!w) return box;
@@ -1179,6 +1213,7 @@ function webEl(w, opt = {}) {
   const br = el('div', { style: 'margin-top:4px' }, el('b', { textContent: '生日：' }), bi.date + (bi.age ? '（' + bi.age + '）' : ''));
   if (w.birthday?.url) br.append(' ', el('a', { href: w.birthday.url, target: '_blank', rel: 'noopener noreferrer', textContent: '來源' }));
   box.append(br, el('div', { style: 'margin-top:4px' }, el('b', { textContent: '星座：' }), bi.zodiac, el('b', { textContent: '　生肖：' }), bi.animal));
+  if (!opt.noSocial) { box.append(el('div', { className: 'f', textContent: '社群帳號' })); box.append(socialEl(socialOf(w))); }
   if (w.summary) box.append(el('div', { className: 'pre note', textContent: w.summary }));
   const pf = profileEl(w.profile);
   if (pf && !opt.short && !opt.noProfile) box.append(pf);
@@ -1289,6 +1324,7 @@ function renderContact(e) {
   const ph = el('div'); for (const x of c.phones.values()) ph.append(el('div', {}, el('a', { href: 'tel:' + x.v.replace(/#.*/, '').replace(/[^\d+]/g, ''), textContent: x.v }), el('span', { className: 'mute', textContent: x.label ? '　' + x.label : '' })));
   const em = el('div'); for (const v of c.mails) em.append(el('div', {}, el('a', { href: 'mailto:' + v, textContent: v })));
   b.append(kv('電話', c.phones.size ? ph : ''), kv('Email', c.mails.size ? em : ''), kv('地址', c.addr), kv('網址', c.web ? el('a', { href: /^https?:/.test(c.web) ? c.web : 'https://' + c.web, target: '_blank', rel: 'noopener noreferrer', textContent: c.web }) : ''));
+  b.append(socialEl(socialOf(e.prof?.web, e.contact)));
   // 網路查到、但聯絡資料裡還沒有的公開聯絡方式
   const wc = e.prof?.web?.contact; if (!wc) return;
   const newPh = (wc.phones || []).filter(p => p.number && !c.phones.has(digits(p.number)));
@@ -1345,12 +1381,13 @@ function renderWeb(e) {
   const b = $('pWeb'); b.textContent = '';
   const run = webRun.get(e.key);
   $('btnWeb').disabled = !!run;
-  $('btnWeb').textContent = run ? '查詢中…' : (e.prof.web ? '查最新資訊' : '上網查詢');
+  $('btnWeb').textContent = run ? '查詢中…' : (e.prof.web ? '重新查最新資訊' : '上網查詢'); delete $('btnWeb').dataset.armed;
   if (run) b.append(el('p', { className: 'mute', textContent: 'AI 正在上網搜尋，約需 30 秒到 1 分鐘；可以先去做別的事，查完會自動存檔。' }));
   if (e.webErr && !run) b.append(el('p', { style: 'color:var(--bad)', textContent: '查詢失敗：' + e.webErr }));
   const w = e.prof.web;
   if (!w) { if (!run) b.append(el('p', { className: 'mute', textContent: '還沒查過。會用姓名、單位、職稱上網搜尋現職、近況與學經歷，不會送出備註。' })); return; }
-  b.append(webEl(w, { noProfile: true }));
+  if (e.prof.pending) b.append(el('p', { className: 'note', textContent: '這份網路資訊是從「名片」頁帶過來的，正在跟名片一起存檔，不用再查一次。' }));
+  b.append(webEl(w, { noProfile: true, noSocial: true }));
   const addE = mergeCv(e.prof.edu, w.education).length - e.prof.edu.length, addX = mergeCv(e.prof.exp, w.experience).length - e.prof.exp.length;
   if (addE + addX > 0) {
     const btn = el('button', { type: 'button', className: 'ghost small', style: 'margin-top:8px', textContent: `把查到的學經歷加入履歷（新增 ${addE + addX} 筆）` });
@@ -1361,6 +1398,8 @@ function renderWeb(e) {
 const webErrs = new Map();
 $('btnWeb').onclick = async () => {
   const key = curPerson, e = ents.get(key); if (!e || webRun.has(key)) return;
+  if (e.prof.pending) { status('網路資訊正在跟名片一起存檔，不用再查', 2500); return; }
+  if (e.prof.web && !confirmInline($('btnWeb'), '會再用一次 AI 上網查，確定？')) return;
   webRun.set(key, true); webErrs.delete(key); renderWeb(e);
   try {
     const w = await research(researchReq(e));
@@ -1688,6 +1727,10 @@ async function openPerson(key, from, keepScroll) {
 
   if (keepScroll !== true) cvEditing = false;
   e.webErr = webErrs.get(key);
+  const pw = !e.prof.web && pendWebs.get(norm(e.name));
+  if (pw) e.prof = Object.assign({}, e.prof, { web: pw.web, pending: true,
+    edu: e.prof.edu.length || !pw.cv ? e.prof.edu : pw.web.education || [], exp: e.prof.exp.length || !pw.cv ? e.prof.exp : pw.web.experience || [] });
+  else if (e.prof.pending && !pendWebs.has(norm(e.name))) e.prof = Object.assign({}, e.prof, { web: null, pending: false });
   renderBasic(e); renderContact(e); renderCv(e); renderProfile(e); renderWeb(e);
   renderRels(e);
   renderOrgs(e);
