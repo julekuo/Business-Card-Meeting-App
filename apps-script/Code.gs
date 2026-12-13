@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.9.0';
+const SCRIPT_VERSION = '2.9.1';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -381,7 +381,7 @@ const WEB_PROMPT = [
 const WEB_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'org', 'title', 'category', 'family', 'party', 'politics', 'pro', 'social', 'match', 'match_note', 'summary', 'current', 'birthday', 'profile', 'news', 'education', 'experience', 'sources'],
+  required: ['name', 'org', 'title', 'category', 'family', 'party', 'politics', 'pro', 'social', 'missing', 'match', 'match_note', 'summary', 'current', 'birthday', 'profile', 'news', 'education', 'experience', 'sources'],
   properties: {
     name: { type: 'string' },
     org: { type: 'string' },
@@ -404,6 +404,10 @@ const WEB_SCHEMA = {
       }
     },
     category: { type: 'string', enum: ['民意代表', '建築師及技師', '專業機構及廠商', '其他'] },
+    missing: {
+      type: 'object', additionalProperties: false, required: ['family', 'party', 'politics', 'profile', 'birthday', 'social'],
+      properties: { family: { type: 'string' }, party: { type: 'string' }, politics: { type: 'string' }, profile: { type: 'string' }, birthday: { type: 'string' }, social: { type: 'string' } }
+    },
     family: { type: 'object', additionalProperties: false, required: ['summary', 'url'], properties: { summary: { type: 'string' }, url: { type: 'string' } } },
     party: {
       type: 'object', additionalProperties: false, required: ['current', 'history'],
@@ -574,7 +578,8 @@ function research_(p, today) {
       'politics 只有民意代表才填：elections 選舉紀錄（year、name 例如「2022 臺中市議員選舉」、district 選區、votes 得票數、rate 得票率含 %、result 當選／落選、url），最新在前最多 4 筆；issues 質詢與提案關注議題（topic 議題、detail 具體事例一句、url），最多 6 項；' +
       'style 問政類型：service 民眾服務（親民）、policy 政策提案、innovation 創新政見，各 0 到 5 的整數，label 一句類型名稱（例如「選區服務型，兼重預算監督」），reason 依據；不是民意代表就全部留空、分數填 0；' +
       'pro 只有建築師及技師、專業機構及廠商才填：licenses 證照或登記（kind 例如「建築師開業證書」「結構技師」「營造業甲等」、number 證號、status 狀態或有效期限、url），company 事務所或公司（name、tax_id 統一編號、owner 負責人、grade 等級或類別、address、url），works 作品或承攬案件（year、name、role 例如設計、監造、承造、place、url），最多 8 件；' +
-      'profile 是處事風格側寫：enough 表示有沒有至少三則具體公開事例可支持，summary 兩三句概述，background 依家庭背景、學歷、經歷、黨籍變化推論他的養成與立場脈絡（兩三句，明寫是推論），traits 每點寫特質、事例與來源 url（最多 6 點），tips 與他開會或溝通時的建議（最多 4 點）；資訊不足時 enough 填 false，其他留空；' +
+      'missing 是各項查不到或資料不全的原因（family 家庭背景、party 黨籍、politics 選舉或問政資料、profile 側寫、birthday 生日、social 社群帳號），例如「維基百科與新聞報導都未提及」「只查到 2022 年，2026 年結果尚未公布」；查得到且完整的項目留空；' +
+      'profile 是處事風格側寫：enough 表示有沒有至少三則具體公開言行可支持（政見、質詢、提案、新聞中的發言或作為都算；民意代表的競選政見與質詢也算），summary 兩三句概述，background 依家庭背景、學歷、經歷、黨籍變化推論他的養成與立場脈絡（兩三句，明寫是推論），traits 每點寫特質、事例與來源 url（最多 6 點），tips 與他開會或溝通時的建議（最多 4 點）；資訊不足時 enough 填 false，其他留空；' +
       'match 是查到的資料與查詢對象為同一人的把握；match_note 說明依據或疑點；summary 三到五句話的人物概述；' +
       'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 只寫年份或屆次，例如「2018–2022」「2020 起」「第16屆」，不知道就留空；text 只寫單位與職稱或學校系所學位，例如「臺中市議會 議員（北屯區）」，不要寫成句子；不確定的只在最後加「（待確認）」，不要寫「舊資料，現況待確認」；最新在前，各最多 12 筆）；' +
       'social 是確定為本人（或其服務處）公開經營的社群帳號（服務處的帳號 note 要寫「服務處」；platform 平台、account 帳號或專頁名稱、url 帳號首頁網址、note 確認依據，例如「議會網站連結」「粉專簡介寫明現職」）；無法確認就不要列；' +
@@ -612,6 +617,7 @@ function research_(p, today) {
     return fb.some(function (f) { return f === b || f.indexOf(b + '/') === 0; });
   });
   out.model = data2.model;
+  out.script = SCRIPT_VERSION;
   out.searches = searches;
   if (out.category === '建築師及技師' || out.category === '專業機構及廠商') out.registry = registry_(out, name);
   out.cost = { usd: Math.round(cost.usd * 10000) / 10000, twd: Math.round(cost.usd * fx_() * 10) / 10, budget_twd: Math.round(budget * fx_() * 10) / 10, fetches: fetchN };

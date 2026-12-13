@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.9.1';
-const SCRIPT_NEED = '2.9.0'; // 需要的 Apps Script 版本
+const APP_VERSION = '2.9.2';
+const SCRIPT_NEED = '2.9.1'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-13';
 const CHANGES = [
+  'v2.9.2（2026-12-13）：人物側寫改為分項：處事風格、家庭背景、政黨傾向、問政類型、背景推論、互動建議，查不到的項目逐項說明原因；側寫改用不同顏色與較大字；舊版 Apps Script 查的資料會提示更新後重查（需更新 Apps Script 2.9.1）',
   'v2.9.1（2026-12-13）：網路蒐集會先直接讀取維基百科條目與已知官方網頁（議會個人頁等），民意代表的生日、黨籍、家庭背景、歷屆得票、粉專更容易查到；本人查不到社群帳號時改找服務處官方帳號；民意代表花費上限調為約 NT$5，其他維持 NT$3（需更新 Apps Script 2.9.0）',
   'v2.9.0（2026-12-13）：網路蒐集加上類別判斷、家庭背景（限公開報導且與公職或事業相關）、黨籍變化；民意代表另列選舉得票、議案關注、問政類型（民眾服務／政策提案／創新政見）；建築師、技師與專業廠商另列證照登記、事務所或公司、作品案件，並試查全國建管入口網 OpenData；人物側寫加入背景推論與星座生肖民俗說法；每次查詢顯示花費，預設上限約 NT$3（需更新 Apps Script 2.8.0）',
   'v2.8.0（2026-12-13）：名片頁網路資訊按「加入名片」後，學經歷、生日、人物側寫、最新動態都一併存入，存檔途中打開人物頁也看得到，不必重查；人物頁重新上網查詢前會先確認；網路蒐集加上 Facebook、Instagram、Threads 等本人公開社群帳號（查不到顯示「--」），加入名片時一併存進 Google 聯絡人網址（需更新 Apps Script 2.7.0）',
@@ -1278,6 +1279,7 @@ function webEl(w, opt = {}) {
     w.category && w.category !== '其他' ? el('span', { className: 'lv', textContent: w.category }) : '',
     el('span', { className: 'mute', textContent: (w.at || '') + ' 查詢' })));
   if (w.match_note) box.append(el('div', { className: 'mute', style: 'margin-top:4px', textContent: w.match_note }));
+  if (oldWeb(w)) box.append(el('div', { className: 'note', style: 'color:var(--bad)', textContent: '這筆是舊版 Apps Script 查的，沒有黨籍、家庭背景、從政資料與花費紀錄。請到「設定」更新 Apps Script，再重新查詢。' }));
   box.append(el('div', { style: 'margin-top:6px' }, el('b', { textContent: '現職：' }), w.current || '--'));
   const bi = birthInfo(w.birthday);
   const br = el('div', { style: 'margin-top:4px' }, el('b', { textContent: '生日：' }), bi.date + (bi.age ? '（' + bi.age + '）' : ''));
@@ -1433,13 +1435,68 @@ function renderExtra(e) {
   if (pol) $('pPol').append(politicsEl(w));
   if (pro) $('pPro').append(proEl(w));
 }
+// 舊版 Apps Script（2.8.0 以前）查的資料沒有黨籍、家庭背景、從政資料欄位
+const oldWeb = w => !!w && !w.cost && !('family' in w);
+// 某一項查不到時的說明：沒查過／舊版沒查這項／AI 交代的原因／查不到
+function why(w, key) {
+  if (!w) return '尚未上網查詢，按下方「上網查詢」';
+  if (oldWeb(w)) return '舊版查詢未包含此項';
+  return w.missing?.[key] || '已查詢，公開資料中查不到';
+}
+function profItem(label, content, reason) {
+  const d = el('div', { className: 'pitem' }, el('div', { className: 'plabel', textContent: label }));
+  if (content) d.append(content); else d.append(el('div', { className: 'pmiss' }, '--', el('span', { textContent: '　' + reason })));
+  return d;
+}
 function renderProfile(e) {
   const b = $('pProfile'); b.textContent = '';
-  const pf = profileEl(e.prof?.web?.profile);
-  if (pf) { pf.querySelector('h3')?.remove(); b.append(pf); }
-  else b.append(el('p', { className: 'mute', textContent: e.prof?.web ? '--（公開事例不足，暫不整理側寫）' : '--（按下方「查最新資訊」後，公開事例足夠時會自動整理）' }));
+  const w = e.prof?.web, pf = w?.profile, box = el('div', { className: 'prof' });
+  if (oldWeb(w)) b.append(el('div', { className: 'note', style: 'color:var(--bad);margin-bottom:8px', textContent: '這筆網路資料是舊版 Apps Script 查的，沒有家庭背景、政黨、問政類型等項目。請到「設定」更新 Apps Script，再按下方「重新查最新資訊」。' }));
+  // 1. 綜合側寫：概述與特質事例
+  let main = null;
+  if (pf && (pf.enough || pf.summary)) {
+    main = el('div');
+    if (pf.summary) main.append(el('div', { textContent: pf.summary }));
+    if (pf.enough && (pf.traits || []).length) {
+      const ul = el('ul');
+      for (const x of pf.traits) {
+        const li = el('li', {}, el('b', { textContent: x.trait }));
+        if (x.evidence || x.url) { const ev = el('div', { className: 'ev', textContent: x.evidence || '' }); if (x.url) ev.append(' ', A(x.url)); li.append(ev); }
+        ul.append(li);
+      }
+      main.append(ul);
+    }
+  }
+  box.append(profItem('處事風格', main, w && !oldWeb(w) && pf && !pf.enough ? (w.missing?.profile || '公開言行事例少於三則，暫不歸納') : why(w, 'profile')));
+  // 2. 家庭背景
+  box.append(profItem('家庭背景', w?.family?.summary ? el('div', {}, w.family.summary, ' ', A(w.family.url)) : null, why(w, 'family')));
+  // 3. 政黨傾向：目前黨籍與變化
+  let pc = null;
+  if (w?.party?.current || has(w?.party?.history)) {
+    pc = el('div', {}, w.party.current ? el('div', {}, '目前黨籍：', el('b', { textContent: w.party.current })) : '');
+    if (has(w.party.history)) pc.append(el('div', { className: 'ev', textContent: '變化：' + w.party.history.map(h => [h.period, h.party, h.note].filter(Boolean).join(' ')).join(' → ') }));
+  }
+  box.append(profItem('政黨傾向', pc, why(w, 'party')));
+  // 4. 問政類型（民意代表）
+  if (!w || oldWeb(w) || isPol(w)) {
+    const st = w?.politics?.style, ok = st && (st.service || st.policy || st.innovation);
+    let sc = null;
+    if (ok) {
+      sc = el('div');
+      for (const [k, v] of [['民眾服務', st.service], ['政策提案', st.policy], ['創新政見', st.innovation]]) sc.append(el('div', { className: 'bar' }, el('span', { textContent: k }), el('i', {}, el('b', { style: `width:${(v || 0) * 20}%` })), el('em', { textContent: (v || 0) + '/5' })));
+      if (st.label) sc.append(el('div', { style: 'margin-top:4px' }, el('b', { textContent: st.label })));
+      if (st.reason) sc.append(el('div', { className: 'ev', textContent: st.reason }));
+    }
+    box.append(profItem('問政類型', sc, why(w, 'politics')));
+  }
+  // 5. 背景推論
+  box.append(profItem('背景推論', pf?.background ? el('div', { textContent: pf.background }) : null, why(w, 'profile')));
+  // 6. 互動建議
+  if (pf?.enough && has(pf.tips)) { const ul = el('ul'); for (const x of pf.tips) ul.append(el('li', { textContent: x })); box.append(profItem('互動建議', ul, '')); }
+  box.append(el('div', { className: 'mute', style: 'font-size:12px;margin-top:6px', textContent: '依公開言行與公開資料歸納，背景推論為推測，僅供參考，不代表本人實際性格。' }));
+  b.append(box);
   const fl = folkLine(birthInfo(bdayOf(e)));
-  if (fl) b.append(el('div', { className: 'mute', style: 'margin-top:8px;font-size:13px', textContent: fl }));
+  if (fl) b.append(el('div', { className: 'mute', style: 'margin-top:8px;font-size:14px', textContent: fl }));
 }
 
 // 轉成名片：開「確認名片」畫面（沒有照片），存檔後建立 Google 聯絡人與名片紀錄
