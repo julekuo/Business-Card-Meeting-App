@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.8.0';
+const SCRIPT_VERSION = '2.9.0';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -364,7 +364,7 @@ const WEB_PROMPT = [
   '   每一點都要有事例與來源；不要做心理診斷，不要評論宗教、性傾向、健康、家庭等私人面向。事例不足三則就說資訊不足。',
   '7. 社群帳號（Facebook、Instagram、Threads，及 X、LinkedIn、YouTube）：只收確定是本人「公開」經營的帳號或粉絲專頁，',
   '   例如官方網站、機關或議會頁面、新聞報導連結到的帳號，或帳號名稱與簡介明確寫出相同姓名與職稱。只憑同名就對上的不要收；找不到或無法確認就不填。',
-  '   一般民眾的私人帳號不要收。',
+  '   一般民眾的私人帳號不要收。民意代表本人帳號找不到時，可收服務處的官方帳號並註明。維基百科條目「外部連結」列出的帳號可採用。',
   '8. 先判斷類別：民意代表（議員、立委、鄉鎮市長、民代參選人）、建築師及技師、專業機構及廠商（營造業、室內裝修業、公寓大廈管理維護公司、昇降或機械停車設備廠商、公安檢查機構等）、其他。',
   '9. 家庭背景：只收公開報導、且與公共角色或事業有關的部分，例如政治世家（父母、親屬曾任公職）、家族企業、地方派系淵源。',
   '   不收未成年子女、配偶或親屬的私生活、婚姻、健康、財務糾紛。找不到就不填。',
@@ -520,22 +520,38 @@ function research_(p, today) {
     p.known ? '已知學經歷：\n' + String(p.known).slice(0, 2000) : '',
     p.last ? '上次查詢（' + (p.lastAt || '') + '）摘要：' + String(p.last).slice(0, 1000) + '\n這次請著重上次之後的新消息。' : ''
   ].filter(function (x) { return x; }).join('\n');
-  const tools = [{ type: 'web_search_20260318', name: 'web_search', max_uses: Math.max(2, Math.min(8, Math.floor(budgetUsd_() / 0.016))),
-    user_location: { type: 'approximate', country: 'TW', timezone: 'Asia/Taipei' } }];
+  const pol = POL_RE.test([p.title, p.org, p.query, p.hints].join(' '));
+  const budget = budgetUsd_(pol);
+  // 先直接讀的頁面：維基百科條目（公眾人物多有生日、黨籍、家庭、選舉資料）與已知的官方網頁。讀網頁不另收搜尋費，只算 token。
+  const reads = ['https://zh.wikipedia.org/wiki/' + encodeURIComponent(name)].concat((p.urls || []).filter(function (u) { return /^https?:\/\//.test(u); }).slice(0, 3));
+  const tools = [
+    { type: 'web_search_20260318', name: 'web_search', max_uses: Math.max(2, Math.min(10, Math.floor(budget / 0.016))),
+      user_location: { type: 'approximate', country: 'TW', timezone: 'Asia/Taipei' } },
+    { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: pol ? 5 : 3, max_content_tokens: 12000 }
+  ];
   const messages = [{ role: 'user', content: '今天是 ' + (today || '') + '。\n' + WEB_PROMPT + '\n\n查詢對象：\n' + who +
+    '\n\n請先用 web_fetch 直接讀取下列頁面（不存在就略過），再視需要搜尋：\n' + reads.map(function (u) { return '- ' + u; }).join('\n') +
+    (pol ? '\n這是民意代表：生日、黨籍、家庭背景、歷屆得票通常在維基百科條目、中選會選舉資料庫（db.cec.gov.tw）、議會議員介紹頁都查得到，請務必讀到再整理；' +
+      '搜尋結果出現議會個人頁、中選會候選人頁、維基百科條目時，用 web_fetch 讀全文。社群帳號查不到本人的，就找服務處的官方粉專或帳號，note 註明「服務處」。' : '') +
     '\n\n請先判斷類別，再搜尋（現職與近況、公開的辦公室或服務處聯絡方式、學經歷、公開簡介中的生日、能看出處事風格的發言或事例、本人公開的 Facebook／Instagram／Threads 等社群帳號、公開報導的家庭背景；民意代表另查黨籍變化、選舉得票、質詢與提案議題；建築專業另查證照、事務所或公司登記、作品或案件）。搜尋次數有限，請合併關鍵字、優先找能一次涵蓋多項的頁面（例如議會個人頁、維基百科、公司官網），再用條列寫出你找到的內容，每點附上來源網址。' }];
   // 第一步：讓 Claude 搜尋並寫出整理（伺服器端工具，可能要接續 pause_turn）
-  let data, found = [], notes = [], searches = 0;
-  const cost = { usd: 0 }, budget = budgetUsd_();
+  let data, found = [], notes = [], searches = 0, fetchN = 0;
+  const cost = { usd: 0 }, fetched = [];
   for (let i = 0; i < 4; i++) {
     data = callClaude_({ model: model_(), max_tokens: 8000, output_config: { effort: 'low' }, tools: tools, messages: messages });
     addCost_(cost, data);
     const st = data.usage && data.usage.server_tool_use;
-    searches += (st && st.web_search_requests) || 0;
+    searches += (st && st.web_search_requests) || 0; fetchN += (st && st.web_fetch_requests) || 0;
     (data.content || []).forEach(function (b) {
       if (b.type === 'text') notes.push(b.text);
       if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) {
         b.content.forEach(function (r) { if (r.url) found.push({ title: r.title || '', url: r.url, age: r.page_age || '' }); });
+      }
+      // 直接讀到的網頁：網址算可用來源；頁面內文裡的連結（例如維基百科列的粉專）也收進來供社群帳號比對
+      if (b.type === 'web_fetch_tool_result' && b.content && b.content.type === 'web_fetch_result') {
+        const doc = b.content.content || {}, txt = String((doc.source && doc.source.data) || '');
+        found.push({ title: doc.title || b.content.url, url: b.content.url, age: '' });
+        (txt.match(/https?:\/\/[^\s)\]"'<>]+/g) || []).forEach(function (u) { fetched.push(u); });
       }
     });
     if (data.stop_reason !== 'pause_turn') break;
@@ -550,7 +566,7 @@ function research_(p, today) {
     model: model_(), max_tokens: 16000,
     output_config: { effort: 'low', format: { type: 'json_schema', schema: WEB_SCHEMA } },
     messages: [{ role: 'user', content: '今天是 ' + (today || '') + '。以下是針對這個人的網路搜尋整理，請轉成指定格式。\n' +
-      '查詢對象：\n' + who + '\n\n搜尋整理：\n' + notes.join('\n').slice(0, 20000) +
+      '查詢對象：\n' + who + '\n\n搜尋整理：\n' + notes.join('\n').slice(0, 30000) +
       '\n\n可用的來源網址（url 只能從這裡選，沒有就留空）：\n' +
       found.map(function (r) { return '- ' + r.title + ' ' + r.url + (r.age ? '（' + r.age + '）' : ''); }).join('\n') +
       '\n\n欄位說明：name、org、title 是查到的這個人的姓名、目前單位與職稱；contact 只填來源公開的公務聯絡方式（辦公室或服務處電話 label 填 work、傳真 fax、公務 Email、辦公地址、官方網站），沒有就留空；birthday.date 寫 YYYY-MM-DD 或只寫 YYYY，沒有公開來源就留空，url 寫來源；' +
@@ -561,7 +577,7 @@ function research_(p, today) {
       'profile 是處事風格側寫：enough 表示有沒有至少三則具體公開事例可支持，summary 兩三句概述，background 依家庭背景、學歷、經歷、黨籍變化推論他的養成與立場脈絡（兩三句，明寫是推論），traits 每點寫特質、事例與來源 url（最多 6 點），tips 與他開會或溝通時的建議（最多 4 點）；資訊不足時 enough 填 false，其他留空；' +
       'match 是查到的資料與查詢對象為同一人的把握；match_note 說明依據或疑點；summary 三到五句話的人物概述；' +
       'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 只寫年份或屆次，例如「2018–2022」「2020 起」「第16屆」，不知道就留空；text 只寫單位與職稱或學校系所學位，例如「臺中市議會 議員（北屯區）」，不要寫成句子；不確定的只在最後加「（待確認）」，不要寫「舊資料，現況待確認」；最新在前，各最多 12 筆）；' +
-      'social 是確定為本人公開經營的社群帳號（platform 平台、account 帳號或專頁名稱、url 帳號首頁網址、note 確認依據，例如「議會網站連結」「粉專簡介寫明現職」）；無法確認就不要列；' +
+      'social 是確定為本人（或其服務處）公開經營的社群帳號（服務處的帳號 note 要寫「服務處」；platform 平台、account 帳號或專頁名稱、url 帳號首頁網址、note 確認依據，例如「議會網站連結」「粉專簡介寫明現職」）；無法確認就不要列；' +
       'sources 主要參考來源（最多 8 個）。查無資料時 match 填「查無資料」，其他欄位留空。' }]
   });
   addCost_(cost, data2);
@@ -588,9 +604,9 @@ function research_(p, today) {
     const id = String(u || '').match(/profile\.php\?(?:.*&)?id=(\d+)/i); // Facebook 數字帳號
     return (String(u || '').replace(/^https?:\/\/(www\.|m\.)?/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '') + (id ? '?id=' + id[1] : '')).toLowerCase();
   };
-  const fb = found.map(function (r) { return base(r.url); });
+  const fb = found.map(function (r) { return base(r.url); }).concat(fetched.map(function (u) { try { return base(decodeURI(u)); } catch (e) { return base(u); } }));
   out.social = (out.social || []).filter(function (x) {
-    const b = base(x.url);
+    let b; try { b = base(decodeURI(x.url)); } catch (e) { b = base(x.url); }
     if (!b || b.indexOf('/') < 0) return false; // 只有網域、沒有帳號的不要
     if (HOST[x.platform] && !HOST[x.platform].test(host(x.url))) return false;
     return fb.some(function (f) { return f === b || f.indexOf(b + '/') === 0; });
@@ -598,7 +614,7 @@ function research_(p, today) {
   out.model = data2.model;
   out.searches = searches;
   if (out.category === '建築師及技師' || out.category === '專業機構及廠商') out.registry = registry_(out, name);
-  out.cost = { usd: Math.round(cost.usd * 10000) / 10000, twd: Math.round(cost.usd * fx_() * 10) / 10, budget_twd: Math.round(budget * fx_() * 10) / 10 };
+  out.cost = { usd: Math.round(cost.usd * 10000) / 10000, twd: Math.round(cost.usd * fx_() * 10) / 10, budget_twd: Math.round(budget * fx_() * 10) / 10, fetches: fetchN };
   return out;
 }
 
@@ -612,7 +628,8 @@ function addCost_(cost, data) {
     + (u.output_tokens || 0) * pr[1] * k / 1e6 + ((u.server_tool_use && u.server_tool_use.web_search_requests) || 0) * 0.01;
 }
 function fx_() { return +prop_('FX_TWD') || 32; }
-function budgetUsd_() { return (+prop_('BUDGET_TWD') || 3) / fx_(); }
+function budgetUsd_(pol) { return (pol ? (+prop_('BUDGET_POL_TWD') || 5) : (+prop_('BUDGET_TWD') || 3)) / fx_(); }
+const POL_RE = /議員|議長|立委|立法委員|市長|縣長|鄉長|鎮長|民意代表|國代|參選人|候選人/;
 
 // 全國建管入口網 OpenData（免驗證碼的公開 API）。網站常拒絕自動連線，被拒時只回傳人工查詢連結。
 const NLMA = 'https://cloudbm.nlma.gov.tw/EIX/RSAPI/V1/opendata/';

@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.9.0';
-const SCRIPT_NEED = '2.8.0'; // 需要的 Apps Script 版本
+const APP_VERSION = '2.9.1';
+const SCRIPT_NEED = '2.9.0'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-13';
 const CHANGES = [
+  'v2.9.1（2026-12-13）：網路蒐集會先直接讀取維基百科條目與已知官方網頁（議會個人頁等），民意代表的生日、黨籍、家庭背景、歷屆得票、粉專更容易查到；本人查不到社群帳號時改找服務處官方帳號；民意代表花費上限調為約 NT$5，其他維持 NT$3（需更新 Apps Script 2.9.0）',
   'v2.9.0（2026-12-13）：網路蒐集加上類別判斷、家庭背景（限公開報導且與公職或事業相關）、黨籍變化；民意代表另列選舉得票、議案關注、問政類型（民眾服務／政策提案／創新政見）；建築師、技師與專業廠商另列證照登記、事務所或公司、作品案件，並試查全國建管入口網 OpenData；人物側寫加入背景推論與星座生肖民俗說法；每次查詢顯示花費，預設上限約 NT$3（需更新 Apps Script 2.8.0）',
   'v2.8.0（2026-12-13）：名片頁網路資訊按「加入名片」後，學經歷、生日、人物側寫、最新動態都一併存入，存檔途中打開人物頁也看得到，不必重查；人物頁重新上網查詢前會先確認；網路蒐集加上 Facebook、Instagram、Threads 等本人公開社群帳號（查不到顯示「--」），加入名片時一併存進 Google 聯絡人網址（需更新 Apps Script 2.7.0）',
   'v2.7.1（2026-12-12）：名片頁網路蒐集結果的「加入名片」「只記在 App」按鈕移到結果最上方（底部也保留一組）；舊版查詢結果缺姓名時改用查詢字詞，不再隱藏按鈕',
@@ -1131,7 +1132,8 @@ function researchReq(e) {
     title: o?.title || lc[5] || pr[9] || '',
     hints: e.orgs.map(x => orgs.get(x.gid)).filter(g => g && (g.type === '單位' || g.type === '學校')).map(g => g.name).join('、'),
     known: [...(p.edu || []), ...(p.exp || [])].map(x => (x.period ? x.period + ' ' : '') + x.text).join('\n'),
-    last: p.web?.summary || '', lastAt: p.webAt || ''
+    last: p.web?.summary || '', lastAt: p.webAt || '',
+    urls: [...new Set([lc[9], p.web?.contact?.website, ...(e.contact?.urls || []).map(u => u.value)].filter(u => /^https?:\/\//.test(u || '')))]
   };
 }
 async function research(person) {
@@ -1206,7 +1208,7 @@ function proEl(w) {
   }
   return box;
 }
-const costLine = w => w?.cost ? `本次花費約 NT$${w.cost.twd}（搜尋 ${w.searches || 0} 次，上限 NT$${w.cost.budget_twd}）` : '';
+const costLine = w => w?.cost ? `本次花費約 NT$${w.cost.twd}（搜尋 ${w.searches || 0} 次${w.cost.fetches ? '、直接讀取網頁 ' + w.cost.fetches + ' 頁' : ''}，上限 NT$${w.cost.budget_twd}）` : '';
 function birthInfo(b) {
   const d = String(b?.date || '').trim(), m = d.match(/^(\d{4})(?:-(\d{1,2})-(\d{1,2}))?/);
   const o = { date: d || '--', zodiac: '--', animal: '--', age: '' };
