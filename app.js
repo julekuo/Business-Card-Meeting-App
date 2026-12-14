@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.9.2';
-const SCRIPT_NEED = '2.9.1'; // 需要的 Apps Script 版本
+const APP_VERSION = '2.9.3';
+const SCRIPT_NEED = '2.9.2'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
-const APP_DATE = '2026-12-13';
+const APP_DATE = '2026-12-14';
 const CHANGES = [
+  'v2.9.3（2026-12-14）：修正網路蒐集「compiled grammar is too large」錯誤（整理步驟拆成兩段，格式被拒時自動改用備援方式）；講師、顧問等非公職人物放寬為查公開專業資訊，稱號與學經歷線索也會拿來搜尋；人物頁出現同名人物時可「合併到這一位」（名片、會面、檔案、關係、履歷一併移過來，Google 聯絡人資料合併後刪除重複的一筆）；同一人連續加入名片時不再重複建立聯絡人或內容相同的名片；設定頁說明 App 與 Apps Script 版本各自編號（需更新 Apps Script 2.9.2）',
   'v2.9.2（2026-12-13）：人物側寫改為分項：處事風格、家庭背景、政黨傾向、問政類型、背景推論、互動建議，查不到的項目逐項說明原因；側寫改用不同顏色與較大字；舊版 Apps Script 查的資料會提示更新後重查（需更新 Apps Script 2.9.1）',
   'v2.9.1（2026-12-13）：網路蒐集會先直接讀取維基百科條目與已知官方網頁（議會個人頁等），民意代表的生日、黨籍、家庭背景、歷屆得票、粉專更容易查到；本人查不到社群帳號時改找服務處官方帳號；民意代表花費上限調為約 NT$5，其他維持 NT$3（需更新 Apps Script 2.9.0）',
   'v2.9.0（2026-12-13）：網路蒐集加上類別判斷、家庭背景（限公開報導且與公職或事業相關）、黨籍變化；民意代表另列選舉得票、議案關注、問政類型（民眾服務／政策提案／創新政見）；建築師、技師與專業廠商另列證照登記、事務所或公司、作品案件，並試查全國建管入口網 OpenData；人物側寫加入背景推論與星座生肖民俗說法；每次查詢顯示花費，預設上限約 NT$3（需更新 Apps Script 2.8.0）',
@@ -420,6 +421,7 @@ function applyOp(rows, op) {
   if (op.t === 'upsert') { const i = rows.findIndex(r => r[c] === op.row[c]); if (i < 0) return rows.concat([op.row]); const o = rows.slice(); o[i] = op.row; return o; }
   if (op.t === 'replaceWhere') return rows.filter(r => r[c] !== op.val).concat(op.rows);
   if (op.t === 'deleteWhere') return rows.filter(r => r[c] !== op.val);
+  if (op.t === 'repoint') return rows.map(r => op.cols.some(k => r[k] === op.from) ? r.map((v, k) => op.cols.includes(k) && v === op.from ? op.to : v) : r);
   return rows;
 }
 const applyLocal = op => { D[SKEY[op.s]] = applyOp(D[SKEY[op.s]], op); };
@@ -568,7 +570,7 @@ async function ai(action, extra) {
   catch (e) { throw new Error('連不到 AI 轉送服務，請確認網路'); }
   if (!j.ok) {
     if (j.error === 'token_invalid' || j.error === 'not_signed_in') { dropToken(); throw loginErr(); }
-    const m = { not_owner: '這個帳號沒有使用權限', wrong_app: '用戶端 ID 不符', script_not_configured: 'Apps Script 指令碼屬性尚未設定完整', api_key_missing: 'Apps Script 尚未設定 Claude API 金鑰', ai_refused: 'AI 拒絕處理', ai_truncated: 'AI 回應過長被截斷', unknown_action: 'Apps Script 尚未更新：請貼上新版 Code.gs，並在「管理部署作業」把版本改成「新版本」後部署', no_text: '沒有內容可以整理' }[j.error];
+    const m = { not_owner: '這個帳號沒有使用權限', wrong_app: '用戶端 ID 不符', script_not_configured: 'Apps Script 指令碼屬性尚未設定完整', api_key_missing: 'Apps Script 尚未設定 Claude API 金鑰', ai_refused: 'AI 拒絕處理', ai_truncated: 'AI 回應過長被截斷', ai_bad_json: 'AI 回傳格式有誤，請再試一次', unknown_action: 'Apps Script 尚未更新：請貼上新版 Code.gs，並在「管理部署作業」把版本改成「新版本」後部署', no_text: '沒有內容可以整理' }[j.error];
     if (!m && /web.?search/i.test(j.error) && /not enabled|disabled/i.test(j.error)) throw new Error('Claude 組織的網路搜尋被關閉了：請到 platform.claude.com/settings/capabilities 開啟');
     throw new Error(m || ('AI 錯誤：' + j.error));
   }
@@ -864,6 +866,7 @@ async function pumpSave() {
         else if (it.kind === 'person') await savePersonRemote(it);
         else if (it.kind === 'pfiles') await savePersonFiles(it);
         else if (it.kind === 'delcard') await saveDelCard(it);
+        else if (it.kind === 'merge') await saveMerge(it);
         else if (it.ops) await runOps(it);
         await DB.del('items', it.id);
         if (it.kind === 'card') await cleanupPhoto(it.photoId);
@@ -889,7 +892,13 @@ async function saveCard(it) {
   });
   if (it.front) await step(it, 'frontId', () => upload(it.front, `${day}_${who}_正面.jpg`, store.img, 'image/jpeg'));
   if (it.back) await step(it, 'backId', () => upload(it.back, `${day}_${who}_反面.jpg`, store.img, 'image/jpeg'));
-  await step(it, 'contactId', () => { const so = socialOf(it.web || cardWeb.get(it.id)?.web); return (it.match && it.match !== 'new') ? updateContact(it.match, d, so) : createContact(d, so); });
+  await step(it, 'contactId', () => {
+    const so = socialOf(it.web || cardWeb.get(it.id)?.web);
+    let m = it.match && it.match !== 'new' ? it.match : '';
+    // 確認畫面當時沒發現重複（例如前一張同一人的名片還在上傳），存檔前再比對一次：同姓名且同單位、電話或 Email 就併入
+    if (!m && it.match !== 'new') { const hit = findDups(d).find(x => x.why.includes('姓名相同') && (x.score >= 5 || (x.c.organizations || []).some(o => norm(o.name) === norm(d.company)))); if (hit) m = hit.c.resourceName; }
+    return m ? updateContact(m, d, so) : createContact(d, so);
+  });
   it.tagDone = it.tagDone || [];
   for (const g of it.tags || []) if (!it.tagDone.includes(g)) {
     await gfetch(PEOPLE + g + '/members:modify', { method: 'POST', json: { resourceNamesToAdd: [it.contactId] } });
@@ -912,6 +921,9 @@ async function saveCard(it) {
     return true;
   });
   await step(it, 'rowDone', async () => {
+    const sig = x => [x[2], x[3], x[5], x[6], x[7]].map(v => norm(String(v || ''))).join('|');
+    const same = !it.front && !it.back && D.cards.some(c => c[1] === pid && sig(c) === sig(['', '', d.name, d.company, '', d.title, (d.phones || []).map(p => PHONE_LABEL[p.label] + ' ' + p.number).join('\n'), (d.emails || []).join('\n')]));
+    if (same) return true; // 同一人已有內容相同的名片紀錄
     const row = [uid('C'), pid, d.name, d.company, d.department, d.title,
       (d.phones || []).map(p => PHONE_LABEL[p.label] + ' ' + p.number).join('\n'), (d.emails || []).join('\n'), d.address, d.website,
       it.frontId || '', it.backId || '', day, JSON.stringify({ model: it.model, ai: it.raw }), it.origId || ''];
@@ -986,6 +998,81 @@ async function saveDelCard(it) {
     catch (e) { if (e.status !== 404 && e.status !== 403) throw e; }
     it.trashed.push(id); await DB.put('items', it);
   }
+}
+
+/* ================= 合併同一人 ================= */
+// 把 drop 這個人的名片、會面、檔案、關係、單位、履歷都改掛到 keep，再刪掉 drop；兩邊都有 Google 聯絡人時，資料併入 keep 的聯絡人後刪除 drop 的聯絡人
+async function mergePeople(keepKey, dropKey) {
+  const A = ents.get(keepKey), B = ents.get(dropKey); if (!A || !B || A === B) return;
+  const pa = ensurePid(keepKey), pbs = B.pids.slice(), ops = [...takePeopleOps()];
+  for (const pb of pbs) ops.push(
+    { s: '名片', t: 'repoint', cols: [1], from: pb, to: pa }, { s: '會面參與者', t: 'repoint', cols: [1], from: pb, to: pa },
+    { s: '附件', t: 'repoint', cols: [6], from: pb, to: pa }, { s: '關係', t: 'repoint', cols: [1, 2], from: pb, to: pa },
+    { s: '團體成員', t: 'repoint', cols: [2], from: pb, to: pa });
+  // 履歷：學經歷、生日取有資料的一方；網路資訊取較新的
+  const ra = D.profs.find(r => r[0] === pa), rb = pbs.map(pb => D.profs.find(r => r[0] === pb)).find(Boolean);
+  if (rb) {
+    const row = padRow(ra || [pa, '[]', '[]', '', '', '', ''], 7); row[0] = pa;
+    if ((!row[1] || row[1] === '[]') && rb[1]) row[1] = rb[1];
+    if ((!row[2] || row[2] === '[]') && rb[2]) row[2] = rb[2];
+    if (rb[3] && String(rb[4] || '') > String(row[4] || '')) { row[3] = rb[3]; row[4] = rb[4]; }
+    if (!row[6] && rb[6]) row[6] = rb[6];
+    row[5] = nowStr(); ops.push({ s: '人物履歷', t: 'upsert', row });
+  }
+  for (const pb of pbs) ops.push({ s: '人物履歷', t: 'deleteWhere', val: pb });
+  // 人物列：備註合併；A 沒有聯絡人而 B 有，就接過來
+  const rowA = padRow(D.people.find(r => r[0] === pa), 10), rowsB = pbs.map(pb => D.people.find(r => r[0] === pb)).filter(Boolean);
+  const bc = B.contact?.resourceName || rowsB.map(r => r[3]).find(Boolean) || '';
+  let dropContact = '';
+  if (bc && !rowA[3]) rowA[3] = bc; else if (bc && bc !== rowA[3]) dropContact = bc;
+  const notes = [rowA[5], ...rowsB.map(r => r[5])].filter(Boolean); rowA[5] = [...new Set(notes)].join('\n');
+  if (!rowA[8]) rowA[8] = rowsB.map(r => r[8]).find(Boolean) || ''; if (!rowA[9]) rowA[9] = rowsB.map(r => r[9]).find(Boolean) || '';
+  rowA[7] = nowStr(); ops.push({ s: '人物', t: 'upsert', row: rowA });
+  for (const pb of pbs) ops.push({ s: '人物', t: 'deleteWhere', val: pb });
+  if (dropContact) contacts = contacts.filter(c => c.resourceName !== dropContact); // 畫面先移除，背景再刪
+  await queue({ kind: 'merge', keep: rowA[3], drop: dropContact }, ops);
+  status('已合併為同一人', 2000);
+  const k = rowA[3] || 'P:' + pa; openPerson(ents.has(k) ? k : keepKey, 'cards', true);
+}
+async function saveMerge(it) {
+  await runOps(it);
+  if (!it.drop || !it.keep) return;
+  await step(it, 'cMerged', async () => {
+    let p;
+    try { p = await gfetch(PEOPLE + it.drop + '?personFields=phoneNumbers,emailAddresses,addresses,urls,memberships'); }
+    catch (e) { if (e.status === 404) return 'gone'; throw e; }
+    const d = { name: '', company: '', title: '', department: '', phones: (p.phoneNumbers || []).map(x => ({ number: x.value, label: LABEL_OF[x.type] || 'other' })),
+      emails: (p.emailAddresses || []).map(x => x.value), address: p.addresses?.[0]?.formattedValue || '', website: '' };
+    await updateContact(it.keep, d, (p.urls || []).map(u => ({ url: u.value, platform: u.type || 'profile' })));
+    for (const m of p.memberships || []) {
+      const g = m.contactGroupMembership?.contactGroupResourceName;
+      if (g && !/contactGroups\/(myContacts|starred|all|chatBuddies|friends|family|coworkers|blocked)$/.test(g)) await gfetch(PEOPLE + g + '/members:modify', { method: 'POST', json: { resourceNamesToAdd: [it.keep] } });
+    }
+    return 'ok';
+  });
+  await step(it, 'cDeleted', async () => {
+    try { await gfetch(PEOPLE + it.drop + ':deleteContact', { method: 'DELETE' }); } catch (e) { if (e.status !== 404) throw e; }
+    return true;
+  });
+}
+// 人物頁：同名的其他人物，提供合併
+function renderSame(e) {
+  const box = $('pSame'); box.textContent = '';
+  const n = norm(e.name), others = n ? [...ents.values()].filter(x => x !== e && norm(x.name) === n) : [];
+  box.classList.toggle('hide', !others.length);
+  if (!others.length) return;
+  box.append(el('b', { textContent: `還有 ${others.length} 位同名的「${e.name}」，可能是同一人` }));
+  for (const x of others) {
+    const o = x.contact?.organizations?.[0], r0 = x.rows[0] || [];
+    const info = [o?.name || r0[8] || x.cards.at(-1)?.[3], o?.title || r0[9] || x.cards.at(-1)?.[5]].filter(Boolean).join('・') || '（無單位）';
+    const meta = `${x.cards.length} 張名片、${x.meets.length} 次會面` + (x.contact ? '' : '、只記在 App');
+    const row = el('div', { className: 'row', style: 'margin-top:6px;align-items:center;flex-wrap:wrap' }, el('div', { className: 'grow' }, info, el('div', { className: 'mute', style: 'font-size:13px', textContent: meta })));
+    const v = el('button', { type: 'button', className: 'ghost small', textContent: '查看' }); v.onclick = () => openPerson(x.key, 'p');
+    const m = el('button', { type: 'button', className: 'small', textContent: '合併到這一位' });
+    m.onclick = () => { if (!confirmInline(m, '確定合併？（另一位會被移除）')) return; mergePeople(e.key, x.key); };
+    row.append(v, m); box.append(row);
+  }
+  box.append(el('div', { className: 'mute', style: 'font-size:13px;margin-top:6px', textContent: '合併後，對方的名片、會面、檔案、關係、履歷會移到這一位；兩邊都有 Google 聯絡人時，對方的電話、Email、地址、網址、標籤會併入這一位，再刪除對方的聯絡人。' }));
 }
 
 /* ================= 人物：編輯 ================= */
@@ -1876,7 +1963,7 @@ async function openPerson(key, from, keepScroll) {
   if (pw) e.prof = Object.assign({}, e.prof, { web: pw.web, pending: true,
     edu: e.prof.edu.length || !pw.cv ? e.prof.edu : pw.web.education || [], exp: e.prof.exp.length || !pw.cv ? e.prof.exp : pw.web.experience || [] });
   else if (e.prof.pending && !pendWebs.has(norm(e.name))) e.prof = Object.assign({}, e.prof, { web: null, pending: false });
-  renderBasic(e); renderContact(e); renderCv(e); renderProfile(e); renderWeb(e); renderExtra(e);
+  renderBasic(e); renderContact(e); renderCv(e); renderProfile(e); renderWeb(e); renderExtra(e); renderSame(e);
   renderRels(e);
   renderOrgs(e);
 
@@ -2466,7 +2553,7 @@ $('btnPing').onclick = async () => {
       if (n) { status(`已重新辨識 ${n} 批文件`, 2500); refreshDocs(); pumpDocs(); }
     }
     $('aiState').className = old ? 'err' : 'okc';
-    $('aiState').textContent = `連線正常：${j.email}，模型 ${j.model}，金鑰${j.keySet ? '已設定' : '尚未設定'}；Apps Script 版本 ${j.version || '舊版'}` + (old ? `，需要 ${SCRIPT_NEED} 以上，請重新部署「新版本」` : '');
+    $('aiState').textContent = `連線正常：${j.email}，模型 ${j.model}，金鑰${j.keySet ? '已設定' : '尚未設定'}；Apps Script 版本 ${j.version || '舊版'}` + (old ? `，需要 ${SCRIPT_NEED} 以上，請按下方「更新 Apps Script」` : `（App v${APP_VERSION} 需要 ${SCRIPT_NEED} 以上，已符合）`) + '。App 與 Apps Script 是兩個程式，各自編號，版本號不同是正常的。';
   } catch (e) { $('aiState').className = 'err'; $('aiState').textContent = e.message; }
 };
 function showAiUrl() { $('aiUrl').textContent = AI_URL ? '…' + AI_URL.replace(/\/exec$/, '').slice(-12) + '/exec' : '未設定'; $('aiUrlIn').value = AI_URL; }

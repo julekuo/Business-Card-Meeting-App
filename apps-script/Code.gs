@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.9.1';
+const SCRIPT_VERSION = '2.9.2';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -362,9 +362,12 @@ const WEB_PROMPT = [
   '5. 生日：只採用官方簡介、議會或機關網站、維基百科、正式報導等公開來源明載的出生日期（只有年份就只寫年份），並記下來源網址；找不到就留空，不要推算。',
   '6. 處事風格側寫：從公開言行找具體事例，例如質詢或發言的重點與語氣、關注的議題、處理陳情或爭議的方式、合作對象、媒體形容。',
   '   每一點都要有事例與來源；不要做心理診斷，不要評論宗教、性傾向、健康、家庭等私人面向。事例不足三則就說資訊不足。',
-  '7. 社群帳號（Facebook、Instagram、Threads，及 X、LinkedIn、YouTube）：只收確定是本人「公開」經營的帳號或粉絲專頁，',
+  '7. 社群帳號（Facebook、Instagram、Threads，及 X、LinkedIn、YouTube）：只收確定是本人「公開」經營的帳號或粉絲專頁（含講師、顧問、作家、創作者對外經營的專業帳號），',
   '   例如官方網站、機關或議會頁面、新聞報導連結到的帳號，或帳號名稱與簡介明確寫出相同姓名與職稱。只憑同名就對上的不要收；找不到或無法確認就不填。',
   '   一般民眾的私人帳號不要收。民意代表本人帳號找不到時，可收服務處的官方帳號並註明。維基百科條目「外部連結」列出的帳號可採用。',
+  '7-1. 不是公職人員的人（講師、顧問、教授、企業主管、創作者等）：查他公開的專業資訊，例如個人品牌網站、課程平台與講座介紹、企業內訓或研習的講師簡介、',
+  '   學校或公司的人員頁、著作、Podcast、YouTube、LinkedIn、新聞專訪。查詢描述中的別名、稱號、學經歷線索（例如「益師傅」「北科大自動化所」）都要拿來組合搜尋。',
+  '   查詢描述若不是正式職稱（例如「學術背景為…」），把它當線索，不要當成必須完全吻合的條件。',
   '8. 先判斷類別：民意代表（議員、立委、鄉鎮市長、民代參選人）、建築師及技師、專業機構及廠商（營造業、室內裝修業、公寓大廈管理維護公司、昇降或機械停車設備廠商、公安檢查機構等）、其他。',
   '9. 家庭背景：只收公開報導、且與公共角色或事業有關的部分，例如政治世家（父母、親屬曾任公職）、家族企業、地方派系淵源。',
   '   不收未成年子女、配偶或親屬的私生活、婚姻、健康、財務糾紛。找不到就不填。',
@@ -512,6 +515,46 @@ const WEB_SCHEMA = {
   }
 };
 
+// 結構化輸出的 schema 太大會被 API 拒絕（compiled grammar is too large），所以拆成兩份
+const EXTRA_KEYS = ['category', 'missing', 'family', 'party', 'politics', 'pro'];
+function pickSchema_(keep) {
+  const props = {};
+  Object.keys(WEB_SCHEMA.properties).forEach(function (k) { if (keep(k)) props[k] = WEB_SCHEMA.properties[k]; });
+  return { type: 'object', additionalProperties: false, required: Object.keys(props), properties: props };
+}
+const WEB_SCHEMA_A = pickSchema_(function (k) { return EXTRA_KEYS.indexOf(k) < 0; });
+const WEB_SCHEMA_B = pickSchema_(function (k) { return EXTRA_KEYS.indexOf(k) >= 0; });
+// 依 schema 補齊缺的欄位（純 JSON 備援模式可能少欄位）
+function fill_(o, sc) {
+  if (sc.type === 'object') {
+    const r = (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+    Object.keys(sc.properties || {}).forEach(function (k) { r[k] = fill_(r[k], sc.properties[k]); });
+    return r;
+  }
+  if (sc.type === 'array') return Array.isArray(o) ? o.map(function (x) { return fill_(x, sc.items); }) : [];
+  if (sc.type === 'integer') return Math.round(+o || 0);
+  if (sc.type === 'boolean') return !!o;
+  return o == null ? '' : String(o);
+}
+// 呼叫 Claude 取得 JSON：先用結構化輸出；若 schema 被拒，改請它直接輸出 JSON 再解析
+function jsonCall_(content, schema, cost) {
+  let data;
+  try {
+    data = callClaude_({ model: model_(), max_tokens: 12000, output_config: { effort: 'low', format: { type: 'json_schema', schema: schema } },
+      messages: [{ role: 'user', content: content }] });
+  } catch (e) {
+    if (!/grammar|schema|too large|too complex/i.test(String(e.message))) throw e;
+    data = callClaude_({ model: model_(), max_tokens: 12000, output_config: { effort: 'low' },
+      messages: [{ role: 'user', content: content + '\n\n請只輸出一個 JSON 物件，不要任何其他文字或程式碼框，結構如下（JSON Schema）：\n' + JSON.stringify(schema) }] });
+  }
+  addCost_(cost, data);
+  if (data.stop_reason === 'refusal') throw new Error('ai_refused');
+  if (data.stop_reason === 'max_tokens') throw new Error('ai_truncated');
+  const txt = (data.content || []).filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('');
+  const a = txt.indexOf('{'), z = txt.lastIndexOf('}');
+  try { return JSON.parse(a >= 0 ? txt.slice(a, z + 1) : txt); } catch (e) { throw new Error('ai_bad_json'); }
+}
+
 function research_(p, today) {
   const name = String(p.name || p.name_en || p.query || '').trim();
   if (!name) throw new Error('no_name');
@@ -566,10 +609,7 @@ function research_(p, today) {
   const seen = {};
   found = found.filter(function (r) { if (seen[r.url]) return false; seen[r.url] = 1; return true; }).slice(0, 40);
   // 第二步：整理成固定格式（不用工具，只用上一步的內容）
-  const data2 = callClaude_({
-    model: model_(), max_tokens: 16000,
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: WEB_SCHEMA } },
-    messages: [{ role: 'user', content: '今天是 ' + (today || '') + '。以下是針對這個人的網路搜尋整理，請轉成指定格式。\n' +
+  const ctx = '今天是 ' + (today || '') + '。以下是針對這個人的網路搜尋整理，請轉成指定格式。\n' +
       '查詢對象：\n' + who + '\n\n搜尋整理：\n' + notes.join('\n').slice(0, 30000) +
       '\n\n可用的來源網址（url 只能從這裡選，沒有就留空）：\n' +
       found.map(function (r) { return '- ' + r.title + ' ' + r.url + (r.age ? '（' + r.age + '）' : ''); }).join('\n') +
@@ -583,13 +623,11 @@ function research_(p, today) {
       'match 是查到的資料與查詢對象為同一人的把握；match_note 說明依據或疑點；summary 三到五句話的人物概述；' +
       'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 只寫年份或屆次，例如「2018–2022」「2020 起」「第16屆」，不知道就留空；text 只寫單位與職稱或學校系所學位，例如「臺中市議會 議員（北屯區）」，不要寫成句子；不確定的只在最後加「（待確認）」，不要寫「舊資料，現況待確認」；最新在前，各最多 12 筆）；' +
       'social 是確定為本人（或其服務處）公開經營的社群帳號（服務處的帳號 note 要寫「服務處」；platform 平台、account 帳號或專頁名稱、url 帳號首頁網址、note 確認依據，例如「議會網站連結」「粉專簡介寫明現職」）；無法確認就不要列；' +
-      'sources 主要參考來源（最多 8 個）。查無資料時 match 填「查無資料」，其他欄位留空。' }]
-  });
-  addCost_(cost, data2);
-  if (data2.stop_reason === 'refusal') throw new Error('ai_refused');
-  if (data2.stop_reason === 'max_tokens') throw new Error('ai_truncated');
-  const out = JSON.parse((data2.content || []).filter(function (b) { return b.type === 'text'; })
-    .map(function (b) { return b.text; }).join(''));
+      'sources 主要參考來源（最多 8 個）。查無資料時 match 填「查無資料」，其他欄位留空。';
+  const outA = jsonCall_(ctx + '\n\n這一次只輸出基本資料欄位（姓名、聯絡方式、生日、社群帳號、側寫、動態、學經歷、來源）。', WEB_SCHEMA_A, cost);
+  const outB = jsonCall_(ctx + '\n\n這一次只輸出類別、家庭背景、黨籍、從政資料、專業資格、查不到的原因。', WEB_SCHEMA_B, cost);
+  const out = Object.assign(fill_(outA, WEB_SCHEMA_A), fill_(outB, WEB_SCHEMA_B));
+
   // 只保留真的出現在搜尋結果裡的網址
   const ok = {}; found.forEach(function (r) { ok[r.url] = 1; });
   out.news.forEach(function (n) { if (!ok[n.url]) n.url = ''; });
@@ -616,7 +654,7 @@ function research_(p, today) {
     if (HOST[x.platform] && !HOST[x.platform].test(host(x.url))) return false;
     return fb.some(function (f) { return f === b || f.indexOf(b + '/') === 0; });
   });
-  out.model = data2.model;
+  out.model = model_();
   out.script = SCRIPT_VERSION;
   out.searches = searches;
   if (out.category === '建築師及技師' || out.category === '專業機構及廠商') out.registry = registry_(out, name);
