@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.9.2';
+const SCRIPT_VERSION = '2.9.3';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -41,6 +41,13 @@ function doPost(e) {
     }
     if (body.action === 'research') {
       return json_({ ok: true, result: research_(body.person || {}, body.today) });
+    }
+    // 分兩次請求：搜尋與整理各自有完整的 6 分鐘執行上限
+    if (body.action === 'researchSearch') {
+      return json_({ ok: true, result: researchSearch_(body.person || {}, body.today) });
+    }
+    if (body.action === 'researchFormat') {
+      return json_({ ok: true, result: researchFormat_(body.state || {}, body.today) });
     }
     return json_({ ok: false, error: 'unknown_action', version: SCRIPT_VERSION });
   } catch (err) {
@@ -536,26 +543,56 @@ function fill_(o, sc) {
   if (sc.type === 'boolean') return !!o;
   return o == null ? '' : String(o);
 }
-// 呼叫 Claude 取得 JSON：先用結構化輸出；若 schema 被拒，改請它直接輸出 JSON 再解析
-function jsonCall_(content, schema, cost) {
-  let data;
-  try {
-    data = callClaude_({ model: model_(), max_tokens: 12000, output_config: { effort: 'low', format: { type: 'json_schema', schema: schema } },
-      messages: [{ role: 'user', content: content }] });
-  } catch (e) {
-    if (!/grammar|schema|too large|too complex/i.test(String(e.message))) throw e;
-    data = callClaude_({ model: model_(), max_tokens: 12000, output_config: { effort: 'low' },
-      messages: [{ role: 'user', content: content + '\n\n請只輸出一個 JSON 物件，不要任何其他文字或程式碼框，結構如下（JSON Schema）：\n' + JSON.stringify(schema) }] });
+// 呼叫 Claude 取得 JSON：先用結構化輸出；若 schema 被拒，改請它直接輸出 JSON 再解析（jsonCalls_）
+// 多個整理請求同時送出（UrlFetchApp.fetchAll），總時間約等於最慢的一個
+function callClaudeAll_(reqs) {
+  const key = prop_('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('api_key_missing');
+  const rs = UrlFetchApp.fetchAll(reqs.map(function (r) {
+    return { url: API_URL, method: 'post', contentType: 'application/json',
+      headers: { 'x-api-key': key, 'anthropic-version': API_VERSION }, payload: JSON.stringify(r), muteHttpExceptions: true };
+  }));
+  return rs.map(function (res) {
+    const code = res.getResponseCode();
+    let out; try { out = JSON.parse(res.getContentText() || '{}'); } catch (e) { out = {}; }
+    if (code !== 200) return { err: 'claude_' + (out && out.error ? out.error.type + ': ' + out.error.message : 'http_' + code) };
+    return { data: out };
+  });
+}
+function jsonCalls_(items, cost) {
+  const req = function (it, plain) {
+    return plain
+      ? { model: model_(), max_tokens: 12000, output_config: { effort: 'low' },
+          messages: [{ role: 'user', content: it.content + '\n\n請只輸出一個 JSON 物件，不要任何其他文字或程式碼框，結構如下（JSON Schema）：\n' + JSON.stringify(it.schema) }] }
+      : { model: model_(), max_tokens: 12000, output_config: { effort: 'low', format: { type: 'json_schema', schema: it.schema } },
+          messages: [{ role: 'user', content: it.content }] };
+  };
+  const res = callClaudeAll_(items.map(function (it) { return req(it, false); }));
+  const redo = [];
+  res.forEach(function (r, i) {
+    if (r.err && /grammar|schema|too large|too complex/i.test(r.err)) redo.push(i);
+    else if (r.err) throw new Error(r.err);
+  });
+  if (redo.length) {
+    const r2 = callClaudeAll_(redo.map(function (i) { return req(items[i], true); }));
+    r2.forEach(function (r, k) { if (r.err) throw new Error(r.err); res[redo[k]] = r; });
   }
-  addCost_(cost, data);
-  if (data.stop_reason === 'refusal') throw new Error('ai_refused');
-  if (data.stop_reason === 'max_tokens') throw new Error('ai_truncated');
-  const txt = (data.content || []).filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('');
-  const a = txt.indexOf('{'), z = txt.lastIndexOf('}');
-  try { return JSON.parse(a >= 0 ? txt.slice(a, z + 1) : txt); } catch (e) { throw new Error('ai_bad_json'); }
+  return res.map(function (r) {
+    const data = r.data;
+    addCost_(cost, data);
+    if (data.stop_reason === 'refusal') throw new Error('ai_refused');
+    if (data.stop_reason === 'max_tokens') throw new Error('ai_truncated');
+    const txt = (data.content || []).filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('');
+    const a = txt.indexOf('{'), z = txt.lastIndexOf('}');
+    try { return JSON.parse(a >= 0 ? txt.slice(a, z + 1) : txt); } catch (e) { throw new Error('ai_bad_json'); }
+  });
 }
 
-function research_(p, today) {
+function research_(p, today) { return researchFormat_(researchSearch_(p, today), today); }
+
+// 第一段：搜尋與閱讀網頁，回傳整理筆記與可用的來源網址
+function researchSearch_(p, today) {
+  const t0 = Date.now();
   const name = String(p.name || p.name_en || p.query || '').trim();
   if (!name) throw new Error('no_name');
   const who = [
@@ -574,7 +611,7 @@ function research_(p, today) {
   const tools = [
     { type: 'web_search_20260318', name: 'web_search', max_uses: Math.max(2, Math.min(10, Math.floor(budget / 0.016))),
       user_location: { type: 'approximate', country: 'TW', timezone: 'Asia/Taipei' } },
-    { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: pol ? 5 : 3, max_content_tokens: 12000 }
+    { type: 'web_fetch_20260318', name: 'web_fetch', max_uses: pol ? 5 : 3, max_content_tokens: 10000 }
   ];
   const messages = [{ role: 'user', content: '今天是 ' + (today || '') + '。\n' + WEB_PROMPT + '\n\n查詢對象：\n' + who +
     '\n\n請先用 web_fetch 直接讀取下列頁面（不存在就略過），再視需要搜尋：\n' + reads.map(function (u) { return '- ' + u; }).join('\n') +
@@ -603,14 +640,25 @@ function research_(p, today) {
     });
     if (data.stop_reason !== 'pause_turn') break;
     if (cost.usd > budget * 0.7) break; // 接近預算上限：用已查到的資料整理
+    if (Date.now() - t0 > 150000) break; // 已查超過 2.5 分鐘：用已查到的資料整理，避免超過執行上限
     messages.push({ role: 'assistant', content: data.content });
   }
   if (data.stop_reason === 'refusal') throw new Error('ai_refused');
   const seen = {};
   found = found.filter(function (r) { if (seen[r.url]) return false; seen[r.url] = 1; return true; }).slice(0, 40);
-  // 第二步：整理成固定格式（不用工具，只用上一步的內容）
+  return { name: name, who: who, budget: budget, notes: notes.join('\n').slice(0, 30000), found: found,
+    fetched: fetched.filter(function (u, i, a) { return a.indexOf(u) === i; }).slice(0, 400),
+    usd: cost.usd, searches: searches, fetches: fetchN, secs: Math.round((Date.now() - t0) / 1000) };
+}
+
+// 第二段：把筆記整理成固定格式（不用工具），兩部分同時送出
+function researchFormat_(st, today) {
+  const name = String(st.name || '').trim(), who = String(st.who || ''), budget = +st.budget || budgetUsd_(false);
+  const found = Array.isArray(st.found) ? st.found.slice(0, 40) : [], fetched = Array.isArray(st.fetched) ? st.fetched.slice(0, 400) : [];
+  const searches = +st.searches || 0, fetchN = +st.fetches || 0, cost = { usd: +st.usd || 0 };
+  if (!name) throw new Error('no_name');
   const ctx = '今天是 ' + (today || '') + '。以下是針對這個人的網路搜尋整理，請轉成指定格式。\n' +
-      '查詢對象：\n' + who + '\n\n搜尋整理：\n' + notes.join('\n').slice(0, 30000) +
+      '查詢對象：\n' + who + '\n\n搜尋整理：\n' + String(st.notes || '').slice(0, 30000) +
       '\n\n可用的來源網址（url 只能從這裡選，沒有就留空）：\n' +
       found.map(function (r) { return '- ' + r.title + ' ' + r.url + (r.age ? '（' + r.age + '）' : ''); }).join('\n') +
       '\n\n欄位說明：name、org、title 是查到的這個人的姓名、目前單位與職稱；contact 只填來源公開的公務聯絡方式（辦公室或服務處電話 label 填 work、傳真 fax、公務 Email、辦公地址、官方網站），沒有就留空；birthday.date 寫 YYYY-MM-DD 或只寫 YYYY，沒有公開來源就留空，url 寫來源；' +
@@ -624,8 +672,10 @@ function research_(p, today) {
       'current 目前職務；news 最新動態（最新在前，最多 8 則）；education、experience 學歷與經歷（period 只寫年份或屆次，例如「2018–2022」「2020 起」「第16屆」，不知道就留空；text 只寫單位與職稱或學校系所學位，例如「臺中市議會 議員（北屯區）」，不要寫成句子；不確定的只在最後加「（待確認）」，不要寫「舊資料，現況待確認」；最新在前，各最多 12 筆）；' +
       'social 是確定為本人（或其服務處）公開經營的社群帳號（服務處的帳號 note 要寫「服務處」；platform 平台、account 帳號或專頁名稱、url 帳號首頁網址、note 確認依據，例如「議會網站連結」「粉專簡介寫明現職」）；無法確認就不要列；' +
       'sources 主要參考來源（最多 8 個）。查無資料時 match 填「查無資料」，其他欄位留空。';
-  const outA = jsonCall_(ctx + '\n\n這一次只輸出基本資料欄位（姓名、聯絡方式、生日、社群帳號、側寫、動態、學經歷、來源）。', WEB_SCHEMA_A, cost);
-  const outB = jsonCall_(ctx + '\n\n這一次只輸出類別、家庭背景、黨籍、從政資料、專業資格、查不到的原因。', WEB_SCHEMA_B, cost);
+  const two = jsonCalls_([
+    { content: ctx + '\n\n這一次只輸出基本資料欄位（姓名、聯絡方式、生日、社群帳號、側寫、動態、學經歷、來源）。', schema: WEB_SCHEMA_A },
+    { content: ctx + '\n\n這一次只輸出類別、家庭背景、黨籍、從政資料、專業資格、查不到的原因。', schema: WEB_SCHEMA_B }], cost);
+  const outA = two[0], outB = two[1];
   const out = Object.assign(fill_(outA, WEB_SCHEMA_A), fill_(outB, WEB_SCHEMA_B));
 
   // 只保留真的出現在搜尋結果裡的網址

@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.9.3';
-const SCRIPT_NEED = '2.9.2'; // 需要的 Apps Script 版本
+const APP_VERSION = '2.9.4';
+const SCRIPT_NEED = '2.9.3'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-14';
 const CHANGES = [
+  'v2.9.4（2026-12-14）：修正網路蒐集「連不到 AI 轉送服務」：查詢時間超過 Apps Script 6 分鐘上限被中止。改為先搜尋、再整理兩次請求，整理的兩部分同時送出，搜尋超過 2.5 分鐘就用已查到的資料整理；錯誤訊息分清楚是沒網路還是執行逾時（需更新 Apps Script 2.9.3）',
   'v2.9.3（2026-12-14）：修正網路蒐集「compiled grammar is too large」錯誤（整理步驟拆成兩段，格式被拒時自動改用備援方式）；講師、顧問等非公職人物放寬為查公開專業資訊，稱號與學經歷線索也會拿來搜尋；人物頁出現同名人物時可「合併到這一位」（名片、會面、檔案、關係、履歷一併移過來，Google 聯絡人資料合併後刪除重複的一筆）；同一人連續加入名片時不再重複建立聯絡人或內容相同的名片；設定頁說明 App 與 Apps Script 版本各自編號（需更新 Apps Script 2.9.2）',
   'v2.9.2（2026-12-13）：人物側寫改為分項：處事風格、家庭背景、政黨傾向、問政類型、背景推論、互動建議，查不到的項目逐項說明原因；側寫改用不同顏色與較大字；舊版 Apps Script 查的資料會提示更新後重查（需更新 Apps Script 2.9.1）',
   'v2.9.1（2026-12-13）：網路蒐集會先直接讀取維基百科條目與已知官方網頁（議會個人頁等），民意代表的生日、黨籍、家庭背景、歷屆得票、粉專更容易查到；本人查不到社群帳號時改找服務處官方帳號；民意代表花費上限調為約 NT$5，其他維持 NT$3（需更新 Apps Script 2.9.0）',
@@ -565,9 +566,11 @@ async function ai(action, extra) {
   if (!AI_URL) throw new Error('尚未設定 AI 轉送網址');
   checkExpiry();
   if (!token) throw loginErr();
-  let j;
-  try { j = await (await fetch(AI_URL, { method: 'POST', body: JSON.stringify(Object.assign({ action, token }, extra)) })).json(); }
-  catch (e) { throw new Error('連不到 AI 轉送服務，請確認網路'); }
+  let res, txt, j;
+  try { res = await fetch(AI_URL, { method: 'POST', body: JSON.stringify(Object.assign({ action, token }, extra)) }); txt = await res.text(); }
+  catch (e) { throw new Error(navigator.onLine === false ? '手機目前沒有網路' : '連不到 AI 轉送服務（網路中斷，或 Apps Script 執行太久被中止），請再試一次'); }
+  try { j = JSON.parse(txt); }
+  catch (e) { throw new Error(/exceed|maximum execution|超過|逾時|timed? ?out/i.test(txt) ? 'Apps Script 執行超過 6 分鐘上限被中止，請再試一次' : 'Apps Script 回傳的不是資料（可能執行逾時或發生錯誤），請再試一次'); }
   if (!j.ok) {
     if (j.error === 'token_invalid' || j.error === 'not_signed_in') { dropToken(); throw loginErr(); }
     const m = { not_owner: '這個帳號沒有使用權限', wrong_app: '用戶端 ID 不符', script_not_configured: 'Apps Script 指令碼屬性尚未設定完整', api_key_missing: 'Apps Script 尚未設定 Claude API 金鑰', ai_refused: 'AI 拒絕處理', ai_truncated: 'AI 回應過長被截斷', ai_bad_json: 'AI 回傳格式有誤，請再試一次', unknown_action: 'Apps Script 尚未更新：請貼上新版 Code.gs，並在「管理部署作業」把版本改成「新版本」後部署', no_text: '沒有內容可以整理' }[j.error];
@@ -1224,8 +1227,17 @@ function researchReq(e) {
     urls: [...new Set([lc[9], p.web?.contact?.website, ...(e.contact?.urls || []).map(u => u.value)].filter(u => /^https?:\/\//.test(u || '')))]
   };
 }
-async function research(person) {
-  const r = await ai('research', { person, today: today() });
+// 分兩次請求：先搜尋、再整理，各自有 Apps Script 6 分鐘的執行上限；舊版 Apps Script 改用一次完成的 research
+async function research(person, onStep) {
+  let r;
+  try {
+    const st = await ai('researchSearch', { person, today: today() });
+    onStep?.('已查完網路資料，正在整理…');
+    r = await ai('researchFormat', { state: st, today: today() });
+  } catch (e) {
+    if (!/尚未更新/.test(e.message)) throw e;
+    r = await ai('research', { person, today: today() });
+  }
   r.at = nowStr(); r.q = [person.name, person.org, person.title].filter(Boolean).join('／');
   return r;
 }
@@ -1730,9 +1742,9 @@ async function runWq() {
   const q = $('wq').value.trim();
   if (!q) { status('請輸入姓名與職銜，或先拍照', 2000); return; }
   if (wqRun) return;
-  wqRun = true; $('wqSt').textContent = 'AI 正在上網搜尋，約需 30 秒到 1 分鐘；可以先去做別的事。'; renderWq();
+  wqRun = true; $('wqSt').textContent = 'AI 正在上網搜尋，約需 1 到 3 分鐘；可以先去做別的事。'; renderWq();
   try {
-    const w = await research({ query: q, name: q.split(/\s+/)[0] });
+    const w = await research({ query: q, name: q.split(/\s+/)[0] }, m => { $('wqSt').textContent = m; });
     wqLast = { q, w, people: wqLast?.people || [] }; saveWq();
     $('wqSt').textContent = '';
     status('網路蒐集完成：' + (w.name || q), 2500);
