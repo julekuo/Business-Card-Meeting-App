@@ -11,7 +11,7 @@
  * 「所有人」只代表網址可被呼叫；每次請求都會向 Google 驗證登入權杖，不是您本人一律拒絕。
  */
 
-const SCRIPT_VERSION = '2.9.3';
+const SCRIPT_VERSION = '2.9.4';
 const API_URL = 'https://api.anthropic.com/v1/messages';
 const API_VERSION = '2026-10-21';
 
@@ -267,6 +267,7 @@ const DOC_PROMPT = [
   '使用者是都市發展局的承辦人員，用這些檔案建立「會面紀錄」。檔案可能是：',
   '・公文（來文、簽、會簽、開會通知單），注意發文字號、主旨、說明、會議時間地點、出席單位與人員、期限。',
   '・會議資料（議程、簽到表、會議紀錄、簡報）。',
+  '・使用者直接貼上的文字（LINE 對話、Email、會議紀錄、筆記），標示為「貼上的文字」。',
   '・LINE 對話截圖或轉傳的訊息、照片、PDF。常見情境：民眾違規被通知陳述意見或被開單後，',
   '  向議員服務處陳情，議員或助理要求都發局派員到服務處或議員研究室協助討論；',
   '  或長官要求到他辦公室討論某個個案或公文的會商會議。',
@@ -287,7 +288,7 @@ const DOC_PROMPT = [
   '  待辦：誰在何時要做什麼（・開頭）',
   '',
   'transcripts：每個檔案一筆，逐字轉出檔案上的文字（LINE 對話保留「發話者：內容」與時間），',
-  '每個檔案最多約 1500 字，超過時保留最重要的部分。',
+  '每個檔案最多約 1500 字，超過時保留最重要的部分。貼上的文字不用轉出，該檔案的 text 留空字串。',
   '同一個案件的不同檔案（例如 LINE 對話與相關公文）要歸到同一個 matter，並把公文的文號、地址、當事人一併寫進該次會面的 summary。',
   '公文上的期限（例如陳述意見期限、改善期限）寫進「待辦」並註明日期。',
   '檢查日期合理性：日期是週六、週日或國定假日，或與對話內容矛盾（例如有人質疑時間寫錯），在 summary 第一行寫「⚠ 待確認：」說明原因。',
@@ -295,12 +296,14 @@ const DOC_PROMPT = [
 ].join('\n');
 
 function scanDocs_(files, today) {
-  files = (files || []).filter(function (f) { return f && f.data; }).slice(0, 8);
+  files = (files || []).filter(function (f) { return f && (f.data || f.text); }).slice(0, 8);
   if (!files.length) throw new Error('no_image');
   const content = [];
   files.forEach(function (f, i) {
     content.push({ type: 'text', text: '【檔案 ' + (i + 1) + '：' + (f.name || '') + '】' });
-    if (f.mediaType === 'application/pdf') {
+    if (f.mediaType === 'text/plain') {
+      content.push({ type: 'text', text: '（貼上的文字）\n' + String(f.text || '').slice(0, 50000) });
+    } else if (f.mediaType === 'application/pdf') {
       content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.data } });
     } else {
       content.push({ type: 'image', source: { type: 'base64', media_type: f.mediaType || 'image/jpeg', data: f.data } });

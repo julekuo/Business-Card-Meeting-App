@@ -250,18 +250,25 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
   <section class="hide" id="v-meet">
     <div class="card">
       <h2>從文件建立會面</h2>
-      <p class="mute" style="margin:0">公文、會議資料、簽到表、LINE 截圖或轉傳的圖片與 PDF。可以連續拍或一次選多個，一個檔案裡有幾次會面都會分別列出。</p>
+      <p class="mute" style="margin:0">公文、會議資料、簽到表、LINE 截圖或轉傳的圖片與 PDF，也可以直接貼上文字（LINE 對話、Email、會議紀錄）。可以連續加入多個，一個檔案裡有幾次會面都會分別列出。</p>
       <div class="tray" id="dTray"></div>
       <div class="row">
         <label class="btn ghost small">拍照<input type="file" accept="image/*" capture="environment" id="dCam"></label>
         <label class="btn ghost small">選圖片或 PDF<input type="file" multiple accept="image/*,application/pdf" id="dPick"></label>
+        <button type="button" class="ghost small" id="dPasteBtn">貼上文字</button>
         <button type="button" id="btnDocGo" class="small hide">開始辨識</button>
+      </div>
+      <div id="dPasteBox" class="hide">
+        <textarea id="dPaste" style="min-height:140px" placeholder="貼上 LINE 對話、Email、會議紀錄或筆記"></textarea>
+        <div class="row"><button type="button" class="small" id="dPasteAdd">加入辨識清單</button><button type="button" class="ghost small" id="dPasteCancel">取消</button></div>
       </div>
       <div class="qstat" id="dStat"></div>
       <div class="row"><button type="button" id="btnDocs" class="grow hide">確認辨識結果</button></div>
     </div>
     <div class="card">
       <h2 id="mHead">新增會面</h2>
+      <div class="row" id="mExistRow" style="margin:0 0 8px;align-items:center"><select id="mExist" class="grow" aria-label="選既有會面或日曆行程"><option value="">補充既有會面，或帶入日曆行程…</option></select></div>
+      <p class="mute hide" id="mEvNote" style="margin:0 0 8px"></p>
       <div class="three">
         <label class="f" style="margin:0">日期<input type="date" id="mDate"></label>
         <label class="f" style="margin:0">時間<input type="time" id="mTime"></label>
@@ -514,7 +521,7 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
   <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
   <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
 </div>
-<script src="config.js?v=2.9.5"></script>
-<script src="app.js?v=2.9.5"></script>
+<script src="config.js?v=2.9.6"></script>
+<script src="app.js?v=2.9.6"></script>
 </body>
 </html>

@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.9.5';
-const SCRIPT_NEED = '2.9.3'; // 需要的 Apps Script 版本
+const APP_VERSION = '2.9.6';
+const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-14';
 const CHANGES = [
+  'v2.9.6（2026-12-15）：從文件建立會面可「貼上文字」（LINE 對話、Email、會議紀錄）讓 AI 辨識；辨識結果可選「併入既有會面」或「連結 Google 日曆上已有的行程」，新增會面表單也能直接選既有會面補充、或帶入日曆行程（連結的日曆行程不會被修改，也不會另建事件）（需更新 Apps Script 2.9.4）',
   'v2.9.5（2026-12-15）：AI 查詢中改用醒目顏色並加上轉圈動畫；人物頁偵測同一人底下內容相同的重複名片，可一鍵「移除重複」（保留有照片或最早的一張）',
   'v2.9.4（2026-12-14）：修正網路蒐集「連不到 AI 轉送服務」：查詢時間超過 Apps Script 6 分鐘上限被中止。改為先搜尋、再整理兩次請求，整理的兩部分同時送出，搜尋超過 2.5 分鐘就用已查到的資料整理；錯誤訊息分清楚是沒網路還是執行逾時（需更新 Apps Script 2.9.3）',
   'v2.9.3（2026-12-14）：修正網路蒐集「compiled grammar is too large」錯誤（整理步驟拆成兩段，格式被拒時自動改用備援方式）；講師、顧問等非公職人物放寬為查公開專業資訊，稱號與學經歷線索也會拿來搜尋；人物頁出現同名人物時可「合併到這一位」（名片、會面、檔案、關係、履歷一併移過來，Google 聯絡人資料合併後刪除重複的一筆）；同一人連續加入名片時不再重複建立聯絡人或內容相同的名片；設定頁說明 App 與 Apps Script 版本各自編號（需更新 Apps Script 2.9.2）',
@@ -574,7 +575,7 @@ async function ai(action, extra) {
   catch (e) { throw new Error(/exceed|maximum execution|超過|逾時|timed? ?out/i.test(txt) ? 'Apps Script 執行超過 6 分鐘上限被中止，請再試一次' : 'Apps Script 回傳的不是資料（可能執行逾時或發生錯誤），請再試一次'); }
   if (!j.ok) {
     if (j.error === 'token_invalid' || j.error === 'not_signed_in') { dropToken(); throw loginErr(); }
-    const m = { not_owner: '這個帳號沒有使用權限', wrong_app: '用戶端 ID 不符', script_not_configured: 'Apps Script 指令碼屬性尚未設定完整', api_key_missing: 'Apps Script 尚未設定 Claude API 金鑰', ai_refused: 'AI 拒絕處理', ai_truncated: 'AI 回應過長被截斷', ai_bad_json: 'AI 回傳格式有誤，請再試一次', unknown_action: 'Apps Script 尚未更新：請貼上新版 Code.gs，並在「管理部署作業」把版本改成「新版本」後部署', no_text: '沒有內容可以整理' }[j.error];
+    const m = { not_owner: '這個帳號沒有使用權限', wrong_app: '用戶端 ID 不符', script_not_configured: 'Apps Script 指令碼屬性尚未設定完整', api_key_missing: 'Apps Script 尚未設定 Claude API 金鑰', ai_refused: 'AI 拒絕處理', ai_truncated: 'AI 回應過長被截斷', ai_bad_json: 'AI 回傳格式有誤，請再試一次', unknown_action: 'Apps Script 尚未更新：請貼上新版 Code.gs，並在「管理部署作業」把版本改成「新版本」後部署', no_text: '沒有內容可以整理', no_image: '沒有可辨識的檔案（貼上文字要先到設定更新 Apps Script）' }[j.error];
     if (!m && /web.?search/i.test(j.error) && /not enabled|disabled/i.test(j.error)) throw new Error('Claude 組織的網路搜尋被關閉了：請到 platform.claude.com/settings/capabilities 開啟');
     throw new Error(m || ('AI 錯誤：' + j.error));
   }
@@ -2047,6 +2048,36 @@ async function useDraft(id) {
   try { localStorage.setItem('activeDraft', mDraft.id); } catch (e) {}
   renderDraft();
 }
+function renderExist() {
+  const m = mDraft.m, edit = mDraft.id === EDIT_ID;
+  $('mExistRow').classList.toggle('hide', edit);
+  const note = $('mEvNote');
+  note.classList.toggle('hide', !m.ev && !edit);
+  if (edit) { const r = D.meets.find(x => x[0] === mDraft.editId); note.textContent = isExt(r?.[6]) ? '這筆會面連結到您 Google 日曆上的行程，App 不會修改那個行程。' : ''; note.classList.toggle('hide', !note.textContent); }
+  else if (m.ev) note.textContent = '已連結 Google 日曆上的行程，存檔時不會另建事件，也不會修改那個行程。';
+  if (!edit) fillTarget($('mExist'), $('mDate').value || m.date, '', '補充既有會面，或帶入日曆行程…');
+  $('mCal').disabled = !!m.ev; $('mCal').parentElement.classList.toggle('hide', !!m.ev);
+}
+$('mExist').onchange = async () => {
+  const v = $('mExist').value, sel = $('mExist');
+  if (v.startsWith('M:')) {
+    const r = D.meets.find(x => x[0] === v.slice(2)); if (!r) return;
+    collectMeet();
+    const cur0 = mDraft.m, dirty = cur0.topic || cur0.content.trim() || cur0.summary.trim() || cur0.parts.length || mDraft.files.length;
+    const files = mDraft.files;
+    editMeeting(r);
+    if (dirty) { // 表單上已寫的內容併入這筆會面
+      mDraft.m = mergedMeet(r[0], cur0) || mDraft.m; mDraft.files = files;
+      await DB.put('items', mDraft); await DB.del('items', NEW_ID); renderDraft();
+      status('已把表單內容併入這筆會面，確認後按「儲存修改」', 3000);
+    } else status('已開啟這筆會面，可以補充後按「儲存修改」', 2500);
+  } else if (v.startsWith('E:')) {
+    const e = (sel._evs || []).find(x => 'E:' + x.id === v); if (!e) return;
+    collectMeet(); applyEv(mDraft.m, e); await DB.put('items', mDraft); renderDraft();
+    status('已帶入日曆行程的時間、地點、主題', 2500);
+  }
+};
+$('mDate').addEventListener('change', () => { if (mDraft && mDraft.id !== EDIT_ID) fillTarget($('mExist'), $('mDate').value, '', '補充既有會面，或帶入日曆行程…'); });
 function renderDraft() {
   const m = mDraft.m, edit = mDraft.id === EDIT_ID;
   $('mHead').textContent = edit ? '編輯會面' : '新增會面';
@@ -2055,7 +2086,7 @@ function renderDraft() {
   $('mDate').value = m.date; $('mTime').value = m.time; $('mDur').value = m.dur; $('mPlace').value = m.place; $('mTopic').value = m.topic;
   $('mContent').value = m.content; $('mSummary').value = m.summary; $('mCal').checked = m.cal; $('sumState').textContent = '';
   m.orgs = m.orgs || [];
-  renderParts(); renderMOrgs(); renderFiles();
+  renderParts(); renderMOrgs(); renderFiles(); renderExist();
 }
 function collectMeet() {
   const m = mDraft.m;
@@ -2152,12 +2183,76 @@ $('btnSum').onclick = async () => {
   finally { $('btnSum').disabled = false; }
 };
 
-function editMeeting(m) {
+// 會面列 → 表單資料。ext: 開頭的是連結到使用者自己的日曆行程，App 不修改它
+const isExt = ev => /^ext:/.test(ev || '');
+function meetFromRow(m) {
   const parts = D.parts.filter(p => p[0] === m[0]).map(p => { const k = pidKey.get(p[1]); const e = ents.get(k); return { key: k || ('P:' + p[1]), name: e?.name || '', contact: e?.contact?.resourceName || '', pid: p[1] }; });
   const [date, time] = String(m[1] || '').split(' ');
+  return { date: date || today(), time: time || '09:00', dur: String(m[7] || '60'), place: m[2] || '', topic: m[3] || '', content: m[4] || '', summary: m[5] || '', parts, orgs: (mOrgs.get(m[0]) || []).map(gid => ({ gid, name: orgs.get(gid)?.name || '' })), cal: !!m[6] && !isExt(m[6]) };
+}
+// 把新資料併入既有會面：對象、事項取聯集，摘要與內容接在後面，地點主題只補空白
+function mergedMeet(mid, m2) {
+  const r = D.meets.find(x => x[0] === mid); if (!r) return null;
+  const b = meetFromRow(r);
+  for (const p of m2.parts || []) if (!b.parts.some(q => q.key === p.key)) b.parts.push(p);
+  for (const o of m2.orgs || []) if (!b.orgs.some(q => q.gid === o.gid)) b.orgs.push(o);
+  b.place = b.place || m2.place || ''; b.topic = b.topic || m2.topic || '';
+  const add = (a, x) => !String(x || '').trim() ? a : !String(a || '').trim() ? x : a.includes(x.trim()) ? a : a + '\n\n【補充】\n' + x;
+  b.summary = add(b.summary, m2.summary); b.content = add(b.content, m2.content);
+  return b;
+}
+async function mergeMeeting(mid, m2, files) {
+  const b = mergedMeet(mid, m2);
+  if (!b) return queueMeeting(m2, files);
+  await queueMeeting(b, files, { edit: true, mid });
+}
+// 某天附近的既有會面（前後 7 天，近的在前）
+function meetsNear(date) {
+  const t = d => new Date(String(d).slice(0, 10) + 'T00:00:00').getTime();
+  const all = [...D.meets];
+  if (!date) return all.sort((a, b) => String(b[1]).localeCompare(String(a[1]))).slice(0, 8);
+  const t0 = t(date);
+  return all.map(m => ({ m, d: Math.abs(t(m[1]) - t0) / 864e5 })).filter(x => x.d <= 7).sort((a, b) => a.d - b.d || String(a.m[1]).localeCompare(String(b.m[1]))).slice(0, 10).map(x => x.m);
+}
+const meetLabel = m => `${m[1] || ''}　${m[3] || partNames(m[0]).join('、') || '會面'}`;
+// Google 日曆上某天的行程（已連結到會面的不列）
+const evCache = new Map();
+async function calEvents(date) {
+  if (!hasCal() || !date) return [];
+  const hit = evCache.get(date); if (hit && Date.now() - hit.t < 300000) return hit.list;
+  const next = ymd(new Date(new Date(date + 'T12:00:00').getTime() + 864e5));
+  const r = await gfetch('https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=30&timeMin=' + encodeURIComponent(date + 'T00:00:00+08:00') + '&timeMax=' + encodeURIComponent(next + 'T00:00:00+08:00'));
+  const list = (r.items || []).filter(e => e.status !== 'cancelled').map(e => ({ id: e.id, summary: e.summary || '（無標題）', location: e.location || '', start: e.start?.dateTime || e.start?.date || '', end: e.end?.dateTime || e.end?.date || '' }));
+  evCache.set(date, { t: Date.now(), list });
+  return list;
+}
+const linkedEv = id => D.meets.some(m => m[6] === id || m[6] === 'ext:' + id);
+const evLabel = e => `${/T/.test(e.start) ? e.start.slice(11, 16) : '整天'}　${e.summary}${e.location ? '（' + e.location + '）' : ''}`;
+// 日曆行程的日期、時間、時長、地點、主題套到會面上（文件或表單已填的地點、主題優先）
+function applyEv(m, e) {
+  if (/T/.test(e.start)) { m.date = e.start.slice(0, 10); m.time = e.start.slice(11, 16); const min = (new Date(e.end) - new Date(e.start)) / 60000; if (min > 0) m.dur = String(DUR_OPTS.reduce((a, b) => Math.abs(b - min) < Math.abs(a - min) ? b : a, 60)); }
+  else if (e.start) m.date = e.start.slice(0, 10);
+  m.place = m.place || e.location; m.topic = m.topic || e.summary;
+  m.ev = e.id; m.cal = false;
+  return m;
+}
+// 下拉選單：存成新會面／併入既有會面／連結日曆行程
+async function fillTarget(sel, date, cur, newText) {
+  sel.textContent = '';
+  sel.append(el('option', { value: '', textContent: newText }));
+  const ms = meetsNear(date);
+  if (ms.length) { const g = el('optgroup', { label: '併入既有會面' }); for (const m of ms) g.append(el('option', { value: 'M:' + m[0], textContent: meetLabel(m), selected: cur === 'M:' + m[0] })); sel.append(g); }
+  if (!hasCal() || !date) return;
+  try {
+    const evs = (await calEvents(date)).filter(e => !linkedEv(e.id));
+    if (evs.length) { const g = el('optgroup', { label: `Google 日曆行程（${date}）` }); for (const e of evs) g.append(el('option', { value: 'E:' + e.id, textContent: evLabel(e), selected: cur === 'E:' + e.id })); sel.append(g); }
+    sel._evs = evs;
+  } catch (e) { /* 讀不到日曆就只列既有會面 */ }
+}
+
+function editMeeting(m) {
   mDraft = { id: EDIT_ID, kind: 'draft', status: 'draft', editId: m[0],
-    m: { date: date || today(), time: time || '09:00', dur: String(m[7] || '60'), place: m[2] || '', topic: m[3] || '', content: m[4] || '', summary: m[5] || '', parts, orgs: (mOrgs.get(m[0]) || []).map(gid => ({ gid, name: orgs.get(gid)?.name || '' })), cal: !!m[6] },
-    files: [], oldAtts: D.atts.filter(a => a[1] === m[0]), removeAtts: [] };
+    m: meetFromRow(m), files: [], oldAtts: D.atts.filter(a => a[1] === m[0]), removeAtts: [] };
   DB.put('items', mDraft);
   try { localStorage.setItem('activeDraft', EDIT_ID); } catch (e) {}
   renderDraft(); show('meet');
@@ -2168,7 +2263,7 @@ async function queueMeeting(m, files, opt = {}) {
   const edit = !!opt.edit, mid = opt.mid || uid('M');
   const pids = m.parts.map(p => (p.pid && D.people.some(r => r[0] === p.pid)) ? p.pid : ensurePid(p.key, p));
   const old = D.meets.find(r => r[0] === mid);
-  const row = [mid, `${m.date} ${m.time}`, m.place, m.topic, m.content, m.summary, old?.[6] || '', m.dur, nowStr()];
+  const row = [mid, `${m.date} ${m.time}`, m.place, m.topic, m.content, m.summary, old?.[6] || (m.ev ? 'ext:' + m.ev : ''), m.dur, nowStr()];
   const ops = [...takePeopleOps(), { s: '會面', t: edit ? 'upsert' : 'append', ...(edit ? { row } : { rows: [row] }) },
     edit ? { s: '會面參與者', t: 'replaceWhere', col: 0, val: mid, rows: pids.map(p => [mid, p]) } : (pids.length ? { s: '會面參與者', t: 'append', rows: pids.map(p => [mid, p]) } : null),
     ...(opt.removeAtts || []).map(id => ({ s: '附件', t: 'deleteWhere', val: id }))].filter(Boolean);
@@ -2227,7 +2322,7 @@ async function saveMeeting(it) {
     });
   }
   // 3. Google 日曆：已有事件就更新，沒有就新增
-  if (m.cal && hasCal()) await step(it, 'calDone', async () => {
+  if (m.cal && hasCal() && !isExt(D.meets.find(r => r[0] === it.mid)?.[6])) await step(it, 'calDone', async () => {
     const row = D.meets.find(r => r[0] === it.mid);
     let ev = row?.[6] || '';
     const body = calBody(m);
@@ -2296,6 +2391,16 @@ async function addToTray(list) {
 }
 $('dCam').onchange = e => { addToTray([...e.target.files]); e.target.value = ''; };
 $('dPick').onchange = e => { addToTray([...e.target.files]); e.target.value = ''; };
+$('dPasteBtn').onclick = () => { $('dPasteBox').classList.remove('hide'); $('dPaste').focus(); };
+$('dPasteCancel').onclick = () => { $('dPaste').value = ''; $('dPasteBox').classList.add('hide'); };
+$('dPasteAdd').onclick = async () => {
+  const t = $('dPaste').value.trim();
+  if (!t) { status('請先貼上文字', 2000); return; }
+  await addToTray([new File([t], '貼上文字_' + nowHM().replace(':', '') + '.txt', { type: 'text/plain' })]);
+  $('dPaste').value = ''; $('dPasteBox').classList.add('hide');
+  status('已加入，按「開始辨識」', 2000);
+};
+const isTxt = b => /^text\//.test(b?.type || '');
 $('btnDocGo').onclick = async () => {
   const t = await tray(); if (!t.files.length) return;
   for (let i = 0; i < t.files.length; i += DOC_BATCH)
@@ -2312,7 +2417,7 @@ async function refreshDocs() {
   t.files.forEach((f, i) => {
     const x = el('button', { type: 'button', textContent: '✕', ariaLabel: '移除' + f.name });
     x.onclick = async () => { t.files.splice(i, 1); await DB.put('items', t); refreshDocs(); };
-    let pv; if (/^image\//.test(f.blob.type)) { const u = URL.createObjectURL(f.blob); trayUrls.push(u); pv = el('img', { src: u, alt: f.name }); } else pv = el('span', { className: 'pdf', textContent: 'PDF' });
+    let pv; if (/^image\//.test(f.blob.type)) { const u = URL.createObjectURL(f.blob); trayUrls.push(u); pv = el('img', { src: u, alt: f.name }); } else pv = el('span', { className: 'pdf', textContent: isTxt(f.blob) ? '文字' : 'PDF' });
     box.append(el('div', { className: 'trayitem' }, pv, el('span', { className: 'nm', textContent: f.name }), x));
   });
   $('btnDocGo').classList.toggle('hide', !t.files.length);
@@ -2353,10 +2458,12 @@ async function scanDoc(d) {
   const files = [];
   for (const f of d.files) {
     if (/^image\//.test(f.blob.type)) { const p = await loadPhoto(f.blob); files.push({ name: f.name, mediaType: 'image/jpeg', data: p.b64 }); }
+    else if (isTxt(f.blob)) files.push({ name: f.name, mediaType: 'text/plain', text: await f.blob.text() });
     else files.push({ name: f.name, mediaType: 'application/pdf', data: await toB64(f.blob) });
   }
   const r = await ai('scanDocs', { files, today: today() });
   d.texts = []; for (const t of r.transcripts || []) if (t.file >= 1 && t.file <= d.files.length) d.texts[t.file - 1] = t.text;
+  for (let i = 0; i < d.files.length; i++) if (isTxt(d.files[i].blob)) d.texts[i] = files[i].text.slice(0, 45000); // 貼上的文字原文保留
   d.cands = (r.meetings || []).map(mt => {
     let fi = (mt.files || []).map(i => i - 1).filter(i => i >= 0 && i < d.files.length);
     if (!fi.length) fi = d.files.map((_, i) => i);
@@ -2406,8 +2513,13 @@ function candCard(d, c, urls) {
   const card = el('div', { className: 'card' });
   card.append(el('div', { className: 'row', style: 'margin:0' }, el('span', { className: 'pill', textContent: c.type || '文件' }), el('span', { className: 'mute', textContent: '來源：' + c.files.map(i => '檔案 ' + (i + 1)).join('、') })));
   const th = el('div', { className: 'thumbs', style: 'margin-top:8px' });
-  for (const i of c.files) { const f = d.files[i]; if (urls[i]) { const im = el('img', { className: 'thumb', src: urls[i], alt: f.name }); im.onclick = () => { $('vName').textContent = f.name; $('vDrive').removeAttribute('href'); $('vImg').src = urls[i]; $('vImg').classList.remove('hide'); $('vMsg').textContent = ''; $('viewer').classList.remove('hide'); }; th.append(im); } else th.append(el('span', { className: 'pill', textContent: 'PDF：' + f.name })); }
+  for (const i of c.files) { const f = d.files[i]; if (urls[i]) { const im = el('img', { className: 'thumb', src: urls[i], alt: f.name }); im.onclick = () => { $('vName').textContent = f.name; $('vDrive').removeAttribute('href'); $('vImg').src = urls[i]; $('vImg').classList.remove('hide'); $('vMsg').textContent = ''; $('viewer').classList.remove('hide'); }; th.append(im); } else th.append(el('span', { className: 'pill', textContent: (isTxt(f.blob) ? '文字：' : 'PDF：') + f.name })); }
   card.append(th);
+  const tg = el('select', { ariaLabel: '存到哪一筆會面' }), tgNote = el('p', { className: 'mute', style: 'margin:4px 0 0' });
+  const tgText = () => { tgNote.textContent = c.target?.startsWith('M:') ? '會把對象、事項、摘要、附件併入那筆會面；日期時間以那筆為準。' : c.target?.startsWith('E:') ? '會用日曆行程的日期與時間，並連結那個行程（不另建事件，也不修改它）。' : ''; };
+  fillTarget(tg, c.date, c.target || '', '存成新的會面').then(tgText);
+  tg.onchange = () => { c.target = tg.value; c.ev = (tg._evs || []).find(x => 'E:' + x.id === tg.value) || null; save(); tgText(); };
+  card.append(el('label', { className: 'f' }, '存到', tg), tgNote);
   const dur = el('select'); for (const v of DUR_OPTS) dur.append(el('option', { value: String(v), textContent: v < 60 ? v + ' 分' : (v / 60) + ' 小時', selected: String(v) === c.dur })); dur.onchange = () => { c.dur = dur.value; save(); };
   card.append(el('div', { className: 'three' }, inp('日期', 'date', 'date'), inp('時間', 'time', 'time'), el('label', { className: 'f' }, '時長', dur)));
   if (!c.date) card.append(el('p', { className: 'mute', style: 'margin:4px 0 0', textContent: '文件上沒有日期；不填會用今天。' }));
@@ -2477,7 +2589,9 @@ async function dropCand(d, c) {
 }
 async function saveCand(d, c, made) {
   const { m, files } = candToMeeting(d, c, made);
-  await queueMeeting(m, files);
+  if (c.target?.startsWith('M:')) await mergeMeeting(c.target.slice(2), m, files);
+  else if (c.target?.startsWith('E:') && c.ev) await queueMeeting(applyEv(m, c.ev), files);
+  else await queueMeeting(m, files);
   await dropCand(d, c);
 }
 $('btnDocAll').onclick = async () => {
@@ -2498,9 +2612,11 @@ async function candToForm(d, c) {
   if (newOrgs.length) ops.push({ s: '團體', t: 'append', rows: newOrgs });
   m.orgs = m.orgs.map(o => ({ gid: o.gid, name: o.name }));
   if (ops.length) await queueOps(ops);
-  mDraft = { id: NEW_ID, kind: 'draft', status: 'draft', m, files };
+  const tm = c.target?.startsWith('M:') && D.meets.find(x => x[0] === c.target.slice(2));
+  if (tm) mDraft = { id: EDIT_ID, kind: 'draft', status: 'draft', editId: tm[0], m: mergedMeet(tm[0], m), files, oldAtts: D.atts.filter(a => a[1] === tm[0]), removeAtts: [] };
+  else mDraft = { id: NEW_ID, kind: 'draft', status: 'draft', m: c.target?.startsWith('E:') && c.ev ? applyEv(m, c.ev) : m, files };
   await DB.put('items', mDraft);
-  try { localStorage.setItem('activeDraft', NEW_ID); } catch (e) {}
+  try { localStorage.setItem('activeDraft', mDraft.id); } catch (e) {}
   await dropCand(d, c);
   renderDraft(); show('meet');
 }
