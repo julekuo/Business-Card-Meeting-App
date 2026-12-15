@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.9.6';
+const APP_VERSION = '2.10.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
-const APP_DATE = '2026-12-14';
+const APP_DATE = '2026-12-15';
 const CHANGES = [
+  'v2.10.0（2026-12-15）：新增「Claude收件匣」：Claude 把名片或會面寫進試算表的收件匣分頁，App 同步時自動匯入；名片照一般流程建 Google 聯絡人，只有姓名相同的人先放進待確認；會面的對象或事項對不上、沒有日期或疑似重複時放進「確認辨識結果」核對；匯入後從收件匣刪除',
   'v2.9.6（2026-12-15）：從文件建立會面可「貼上文字」（LINE 對話、Email、會議紀錄）讓 AI 辨識；辨識結果可選「併入既有會面」或「連結 Google 日曆上已有的行程」，新增會面表單也能直接選既有會面補充、或帶入日曆行程（連結的日曆行程不會被修改，也不會另建事件）（需更新 Apps Script 2.9.4）',
   'v2.9.5（2026-12-15）：AI 查詢中改用醒目顏色並加上轉圈動畫；人物頁偵測同一人底下內容相同的重複名片，可一鍵「移除重複」（保留有照片或最早的一張）',
   'v2.9.4（2026-12-14）：修正網路蒐集「連不到 AI 轉送服務」：查詢時間超過 Apps Script 6 分鐘上限被中止。改為先搜尋、再整理兩次請求，整理的兩部分同時送出，搜尋超過 2.5 分鐘就用已查到的資料整理；錯誤訊息分清楚是沒網路還是執行逾時（需更新 Apps Script 2.9.3）',
@@ -54,8 +55,11 @@ const SHEETS = {
   '團體成員': ['ID', '團體ID', '人物ID', '角色', '備註', '建立時間'],
   '會面事項': ['會面ID', '團體ID'],
   '人物履歷': ['人物ID', '學歷', '經歷', '網路資訊', '網路查詢時間', '更新時間', '生日'],
-  '標籤': ['名稱', 'Google聯絡人群組ID']
+  '標籤': ['名稱', 'Google聯絡人群組ID'],
+  // Claude（或其他工具）寫入的待匯入資料；App 同步時匯入後清掉。欄位說明見 README
+  'Claude收件匣': ['ID', '類型', '姓名', '英文名', '單位', '部門', '職稱', '電話', 'Email', '地址', '網址', '日期', '時間', '時長(分)', '地點', '主題', '內容', '重點摘要', '參與者', '相關事項', '同步日曆', '備註', '建立時間']
 };
+const INBOX = 'Claude收件匣';
 const SKEY = { '人物': 'people', '名片': 'cards', '會面': 'meets', '會面參與者': 'parts', '附件': 'atts', '關係': 'rels', '團體': 'orgs', '團體成員': 'mems', '會面事項': 'mlinks', '人物履歷': 'profs' };
 const LOAD = ['人物', '名片', '會面', '會面參與者', '附件', '關係', '團體', '團體成員', '會面事項', '人物履歷'];
 const PHONE_LABEL = { mobile: '手機', work: '公司', fax: '傳真', home: '住家', other: '其他' };
@@ -326,6 +330,7 @@ async function sync(force) {
     pruneImgs();
   } catch (e) { if (!e.login) status((e.net ? '' : '同步失敗：') + e.message, 4000); }
   finally { syncing = false; setSyncState(); }
+  if (ready && storeOk && token) await importInbox();
   pumpScan(); pumpSave(); pumpDocs();
 }
 // 回到 App、或開著時每 15 分鐘，自動同步
@@ -389,7 +394,7 @@ async function ensureStore() {
   await gfetch(SHEETS_API + store.sheet + '/values:batchUpdate', { method: 'POST', json: { valueInputOption: 'RAW', data: Object.keys(SHEETS).map(t => ({ range: `'${t}'!A1`, values: [SHEETS[t]] })) } });
   $('dataLoc').textContent = '';
   $('dataLoc').append('Google 雲端硬碟「名片App」資料夾：名片圖、原始照片、會面附件、人物檔案，以及 ',
-    el('a', { href: 'https://docs.google.com/spreadsheets/d/' + store.sheet, target: '_blank', rel: 'noopener', textContent: '「名片會面資料庫」試算表' }), '。');
+    el('a', { href: 'https://docs.google.com/spreadsheets/d/' + store.sheet, target: '_blank', rel: 'noopener', textContent: '「名片會面資料庫」試算表' }), '。試算表的「Claude收件匣」分頁裡的資料，同步時會自動匯入。');
 }
 const saveStore = () => { try { localStorage.setItem('store', JSON.stringify(store)); } catch (e) {} };
 async function createSheet() {
@@ -883,6 +888,7 @@ async function pumpSave() {
       }
     }
   } finally { saving = false; refreshQueue(); }
+  if (inboxAgain && !inboxBusy && storeOk) { inboxAgain = false; importInbox(true); }
 }
 const step = async (it, key, fn) => { if (it[key] === undefined || it[key] === null) { it[key] = await fn(); await DB.put('items', it); } return it[key]; };
 
@@ -2511,10 +2517,11 @@ function candCard(d, c, urls) {
   const save = () => saveDocSoon(d);
   const inp = (label, type, key, extra) => { const i = el('input', Object.assign({ type, value: c[key] || '' }, extra || {})); i.oninput = () => { c[key] = i.value; save(); }; return el('label', { className: 'f' }, label, i); };
   const card = el('div', { className: 'card' });
-  card.append(el('div', { className: 'row', style: 'margin:0' }, el('span', { className: 'pill', textContent: c.type || '文件' }), el('span', { className: 'mute', textContent: '來源：' + c.files.map(i => '檔案 ' + (i + 1)).join('、') })));
+  card.append(el('div', { className: 'row', style: 'margin:0' }, el('span', { className: 'pill', textContent: c.type || '文件' }), el('span', { className: 'mute', textContent: c.src === 'inbox' ? '來源：Claude 收件匣' : '來源：' + c.files.map(i => '檔案 ' + (i + 1)).join('、') })));
   const th = el('div', { className: 'thumbs', style: 'margin-top:8px' });
   for (const i of c.files) { const f = d.files[i]; if (urls[i]) { const im = el('img', { className: 'thumb', src: urls[i], alt: f.name }); im.onclick = () => { $('vName').textContent = f.name; $('vDrive').removeAttribute('href'); $('vImg').src = urls[i]; $('vImg').classList.remove('hide'); $('vMsg').textContent = ''; $('viewer').classList.remove('hide'); }; th.append(im); } else th.append(el('span', { className: 'pill', textContent: (isTxt(f.blob) ? '文字：' : 'PDF：') + f.name })); }
   card.append(th);
+  if (c.why?.length) card.append(el('p', { className: 'mute', style: 'margin:6px 0 0', textContent: '請確認：' + c.why.join('；') }));
   const tg = el('select', { ariaLabel: '存到哪一筆會面' }), tgNote = el('p', { className: 'mute', style: 'margin:4px 0 0' });
   const tgText = () => { tgNote.textContent = c.target?.startsWith('M:') ? '會把對象、事項、摘要、附件併入那筆會面；日期時間以那筆為準。' : c.target?.startsWith('E:') ? '會用日曆行程的日期與時間，並連結那個行程（不另建事件，也不修改它）。' : ''; };
   fillTarget(tg, c.date, c.target || '', '存成新的會面').then(tgText);
@@ -2579,7 +2586,7 @@ function candToMeeting(d, c, made) {
       if (!mo.some(q => q.gid === o.gid)) mo.push(o);
     } else { const g = orgs.get(x.pick); if (g && !mo.some(q => q.gid === g.id)) mo.push({ gid: g.id, name: g.name }); }
   }
-  const m = { date: c.date || today(), time: c.time || '09:00', dur: c.dur || '60', place: c.place, topic: c.topic, content: '', summary: c.summary, parts, orgs: mo, cal: c.cal };
+  const m = { date: c.date || today(), time: c.time || '09:00', dur: c.dur || '60', place: c.place, topic: c.topic, content: c.content || '', summary: c.summary, parts, orgs: mo, cal: c.cal };
   const files = c.files.map(i => ({ name: d.files[i].name, blob: d.files[i].blob, sid: d.id + ':' + i, text: d.texts?.[i] || '' }));
   return { m, files };
 }
@@ -2593,6 +2600,104 @@ async function saveCand(d, c, made) {
   else if (c.target?.startsWith('E:') && c.ev) await queueMeeting(applyEv(m, c.ev), files);
   else await queueMeeting(m, files);
   await dropCand(d, c);
+}
+/* ================= Claude 收件匣 ================= */
+// 別的工具（例如 Claude）把名片或會面寫進試算表「Claude收件匣」分頁；同步時在這裡匯入：
+// 名片走一般存檔流程（建 Google 聯絡人）；會面的對象都能明確對上才直接存，否則放進「確認辨識結果」讓使用者核對。
+// 匯入過的列記在手機上（避免清除失敗時重複匯入），再從分頁刪掉；格式看不懂的列留在原處。
+const splitList = v => String(v || '').split(/[\n、,，;；]+/).map(x => x.trim()).filter(Boolean);
+const yes = v => /^(是|y|yes|true|1|v|✓|要)$/i.test(String(v || '').trim());
+function inboxDate(v) {
+  const s = String(v || '').trim(); if (!s) return '';
+  const m = s.match(/(\d{3,4})\D(\d{1,2})\D(\d{1,2})/); if (!m) return '';
+  let y = +m[1]; if (y < 1911) y += 1911; // 民國年
+  return y + '-' + pad2(+m[2]) + '-' + pad2(+m[3]);
+}
+function inboxTime(v) {
+  const s = String(v || '').trim(); const m = s.match(/(\d{1,2})[:：](\d{2})/); if (!m) return '';
+  let h = +m[1]; if (/下午|晚上|pm/i.test(s) && h < 12) h += 12; if (/上午|am/i.test(s) && h === 12) h = 0;
+  return h > 23 ? '' : pad2(h) + ':' + m[2];
+}
+function inboxPhones(v) {
+  return splitList(v).map(x => {
+    const lab = /手機|行動/.test(x) ? 'mobile' : /傳真|fax/i.test(x) ? 'fax' : /住家|家/.test(x) ? 'home' : /公司|辦公|分機|電話/.test(x) ? 'work' : '';
+    let n = x.replace(/^(手機|行動電話|行動|傳真|住家|公司|辦公室|電話)[:：\s]*/i, '').trim();
+    if (/^9\d{8}$/.test(n)) n = '0' + n; // 試算表把開頭的 0 吃掉
+    return { label: lab || (/^(\+?886\s*)?0?9\d{2}/.test(n.replace(/[\s-]/g, '')) ? 'mobile' : 'work'), number: n };
+  }).filter(p => p.number);
+}
+const inboxKey = r => r[0] ? String(r[0]) : 'H:' + r.slice(1).join('|').slice(0, 300);
+function inboxCard(r) {
+  const d = { name: r[2] || '', name_en: r[3] || '', company: r[4] || '', department: r[5] || '', title: r[6] || '', phones: inboxPhones(r[7]),
+    emails: splitList(r[8]).filter(x => x.includes('@')), address: r[9] || '', website: r[10] || '', other: r[21] || '' };
+  for (const k of ['name', 'name_en', 'company', 'department', 'title', 'address', 'website', 'other']) d[k] = String(d[k]).trim();
+  if (!d.name && !d.name_en && !d.company) return null;
+  const dups = findDups(d);
+  // 跟 saveCard 用同樣的標準：同姓名且同單位、電話或 Email → 存檔時自動併入；只有姓名相同 → 讓使用者確認
+  const strong = dups.find(x => x.why.includes('姓名相同') && (x.score >= 5 || (x.c.organizations || []).some(o => norm(o.name) === norm(d.company))));
+  const weak = !strong && dups.length;
+  const it = { id: uid('I'), kind: 'card', created: Date.now(), status: weak ? 'review' : 'queued', queuedAt: seq(), raw: [], model: 'claude收件匣', front: null, back: null, tags: [], match: null, data: d };
+  // 只記在 App 的同名人物：建聯絡人後接到那一列，不另外多一個人
+  if (!strong && !weak && d.name) { const own = [...ents.values()].filter(e => !e.contact && e.pids.length && norm(e.name) === norm(d.name)); if (own.length === 1) it.linkPid = own[0].pids[0]; }
+  return it;
+}
+function inboxCand(r) {
+  const c = { id: uid('K'), src: 'inbox', files: [], type: '會面', date: inboxDate(r[11]), time: inboxTime(r[12]), dur: '60', place: String(r[14] || '').trim(), topic: String(r[15] || '').trim(),
+    content: String(r[16] || '').trim(), summary: String(r[17] || '').trim(), cal: yes(r[20]),
+    people: splitList(r[18]).map(name => ({ name, pick: matchPerson(name) })),
+    matters: splitList(r[19]).map(name => ({ name, pick: matchOrg({ name }) })) };
+  const n = +String(r[13] || '').replace(/[^\d]/g, ''); if (n) c.dur = String(DUR_OPTS.reduce((a, b) => Math.abs(b - n) < Math.abs(a - n) ? b : a, 60));
+  if (r[21]) c.content = [c.content, '備註：' + r[21]].filter(Boolean).join('\n\n');
+  if (!c.people.length && !c.topic && !c.content && !c.summary) return null;
+  // 要人工確認：對象有同名多人或只有部分相同、事項只對到相似名稱、沒有日期、同一天已有同一個對象的會面（可能重複）
+  const why = [];
+  for (const p of c.people) { const ch = personChoices(p.name), ex = ch.filter(e => norm(e.name) === norm(p.name)); if (ex.length > 1 || (!ex.length && ch.length)) why.push('對象「' + p.name + '」要確認是誰'); }
+  for (const x of c.matters) { const ch = orgChoices(x); if (ch.length && !ch.some(g => norm(g.name) === norm(x.name))) why.push('事項「' + x.name + '」要確認'); }
+  if (!c.date) why.push('沒有日期');
+  const keys = c.people.map(p => p.pick).filter(k => k !== 'new');
+  if (c.date && D.meets.some(m => String(m[1]).slice(0, 10) === c.date && D.parts.some(p => p[0] === m[0] && keys.includes(pidKey.get(p[1]))))) why.push('同一天已有這位對象的會面');
+  c.why = why;
+  return c;
+}
+let inboxBusy = false, inboxAgain = false;
+async function importInbox(quiet) {
+  if (inboxBusy) return;
+  inboxBusy = true;
+  try {
+    const r = await gfetch(SHEETS_API + store.sheet + '/values/' + encodeURIComponent(rangeOf(INBOX)));
+    const rows = (r.values || []).map(x => padRow(x, SHEETS[INBOX].length)).filter(x => x.some(v => String(v).trim() !== ''));
+    if (!rows.length) return;
+    const done = new Set(parseJ(localStorage.getItem('inboxDone'), []));
+    const took = [], bad = [], review = [], made = new Map();
+    let cards = 0, meets = 0, rev = 0, wait = 0;
+    // 還沒存好的名片上的人：會面要等名片存好、有了人物資料再匯入，才不會多建一個同名的人
+    const pend = new Set((await DB.all('items')).filter(i => i.kind === 'card' && i.status !== 'error').map(i => norm(i.data?.name)).filter(Boolean));
+    const order = rows.map((x, i) => [x, i]).sort((a, b) => (/會面|會議|拜訪|見面/.test(a[0][1]) ? 1 : 0) - (/會面|會議|拜訪|見面/.test(b[0][1]) ? 1 : 0) || a[1] - b[1]).map(x => x[0]);
+    for (const row of order) {
+      const k = inboxKey(row);
+      if (done.has(k)) { took.push(k); continue; }
+      const t = String(row[1] || '').trim();
+      if (/名片|人物|聯絡人/.test(t)) {
+        const it = inboxCard(row); if (!it) { bad.push(k); continue; }
+        await DB.put('items', it); if (it.status === 'review') rev++; else cards++;
+        if (it.data.name) pend.add(norm(it.data.name));
+      } else if (/會面|會議|拜訪|見面/.test(t)) {
+        if (splitList(row[18]).some(n => pend.has(norm(n)))) { wait++; inboxAgain = true; continue; }
+        const c = inboxCand(row); if (!c) { bad.push(k); continue; }
+        if (c.why.length) { review.push(c); rev++; }
+        else { const { m } = candToMeeting({ files: [] }, c, made); await queueMeeting(m, []); meets++; }
+      } else { bad.push(k); continue; }
+      took.push(k); done.add(k);
+    }
+    if (review.length) await DB.put('items', { id: uid('D'), kind: 'docscan', status: 'scan-review', created: Date.now(), files: [], texts: [], cands: review, model: 'claude收件匣' });
+    try { localStorage.setItem('inboxDone', JSON.stringify([...done].slice(-500))); } catch (e) {}
+    if (took.length) { const tk = new Set(took); await mutateSheet(INBOX, rs => rs.filter(x => !tk.has(inboxKey(padRow(x, SHEETS[INBOX].length))))); }
+    if (cards + meets + rev + wait) {
+      buildIndex(); saveCacheSoon(); renderAll(); refreshQueue(); refreshDocs(); pumpSave();
+      status(`從 Claude 收件匣匯入：` + [cards && `名片 ${cards} 筆`, meets && `會面 ${meets} 筆`, rev && `${rev} 筆待你確認`].filter(Boolean).join('、') + (wait ? `；${wait} 筆會面等名片存好再匯入` : '') + (bad.length ? `；${bad.length} 筆格式看不懂，留在收件匣` : ''), 5000);
+    } else if (bad.length && !quiet) status(`Claude 收件匣有 ${bad.length} 筆格式看不懂，留在收件匣`, 4000);
+  } catch (e) { if (!e.login) status('Claude 收件匣匯入失敗：' + e.message, 4000); }
+  finally { inboxBusy = false; }
 }
 $('btnDocAll').onclick = async () => {
   if (!confirmInline($('btnDocAll'), '確定全部存檔？')) return;
