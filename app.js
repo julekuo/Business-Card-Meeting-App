@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.9.4';
+const APP_VERSION = '2.9.5';
 const SCRIPT_NEED = '2.9.3'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-14';
 const CHANGES = [
+  'v2.9.5（2026-12-15）：AI 查詢中改用醒目顏色並加上轉圈動畫；人物頁偵測同一人底下內容相同的重複名片，可一鍵「移除重複」（保留有照片或最早的一張）',
   'v2.9.4（2026-12-14）：修正網路蒐集「連不到 AI 轉送服務」：查詢時間超過 Apps Script 6 分鐘上限被中止。改為先搜尋、再整理兩次請求，整理的兩部分同時送出，搜尋超過 2.5 分鐘就用已查到的資料整理；錯誤訊息分清楚是沒網路還是執行逾時（需更新 Apps Script 2.9.3）',
   'v2.9.3（2026-12-14）：修正網路蒐集「compiled grammar is too large」錯誤（整理步驟拆成兩段，格式被拒時自動改用備援方式）；講師、顧問等非公職人物放寬為查公開專業資訊，稱號與學經歷線索也會拿來搜尋；人物頁出現同名人物時可「合併到這一位」（名片、會面、檔案、關係、履歷一併移過來，Google 聯絡人資料合併後刪除重複的一筆）；同一人連續加入名片時不再重複建立聯絡人或內容相同的名片；設定頁說明 App 與 Apps Script 版本各自編號（需更新 Apps Script 2.9.2）',
   'v2.9.2（2026-12-13）：人物側寫改為分項：處事風格、家庭背景、政黨傾向、問政類型、背景推論、互動建議，查不到的項目逐項說明原因；側寫改用不同顏色與較大字；舊版 Apps Script 查的資料會提示更新後重查（需更新 Apps Script 2.9.1）',
@@ -1059,11 +1060,33 @@ async function saveMerge(it) {
   });
 }
 // 人物頁：同名的其他人物，提供合併
+// 同一人底下內容相同的名片（例如連按兩次加入）：保留有照片或最早的一張，其餘列為重複
+const cardSig = c => [2, 3, 4, 5, 6, 7, 8, 9].map(i => norm(c[i])).join('|');
+function dupCards(e) {
+  const keep = new Map(), dups = [];
+  const order = [...e.cards].sort((a, b) => (!!(b[10] || b[14]) - !!(a[10] || a[14])) || String(a[12] || '').localeCompare(String(b[12] || '')));
+  for (const c of order) { const k = cardSig(c); if (keep.has(k)) dups.push(c); else keep.set(k, c); }
+  return dups;
+}
 function renderSame(e) {
   const box = $('pSame'); box.textContent = '';
   const n = norm(e.name), others = n ? [...ents.values()].filter(x => x !== e && norm(x.name) === n) : [];
-  box.classList.toggle('hide', !others.length);
+  const dups = dupCards(e);
+  box.classList.toggle('hide', !others.length && !dups.length);
+  if (dups.length) {
+    const b = el('button', { type: 'button', className: 'small', textContent: `移除重複的 ${dups.length} 張` });
+    b.onclick = async () => {
+      if (!confirmInline(b, '確定移除？（保留一張）')) return;
+      b.disabled = true;
+      for (const c of dups) await deleteCard(c);
+      status(`已移除 ${dups.length} 張重複名片`, 2500);
+    };
+    box.append(el('div', { className: 'row', style: 'align-items:center;flex-wrap:wrap' },
+      el('div', { className: 'grow' }, el('b', { textContent: `這位有 ${dups.length + 1} 張內容相同的名片` }),
+        el('div', { className: 'mute', style: 'font-size:13px', textContent: '多半是同一張名片加入了兩次。移除後保留有照片或最早的一張，聯絡人資料不變。' })), b));
+  }
   if (!others.length) return;
+  if (dups.length) box.append(el('hr'));
   box.append(el('b', { textContent: `還有 ${others.length} 位同名的「${e.name}」，可能是同一人` }));
   for (const x of others) {
     const o = x.contact?.organizations?.[0], r0 = x.rows[0] || [];
@@ -1626,7 +1649,7 @@ function renderWeb(e) {
   const run = webRun.get(e.key);
   $('btnWeb').disabled = !!run;
   $('btnWeb').textContent = run ? '查詢中…' : (e.prof.web ? '重新查最新資訊' : '上網查詢'); delete $('btnWeb').dataset.armed;
-  if (run) b.append(el('p', { className: 'mute', textContent: 'AI 正在上網搜尋，約需 30 秒到 1 分鐘；可以先去做別的事，查完會自動存檔。' }));
+  if (run) b.append(el('p', { className: 'busy', textContent: 'AI 正在上網搜尋，約需 1 到 3 分鐘；可以先去做別的事，查完會自動存檔。' }));
   if (e.webErr && !run) b.append(el('p', { style: 'color:var(--bad)', textContent: '查詢失敗：' + e.webErr }));
   const w = e.prof.web;
   if (!w) { if (!run) b.append(el('p', { className: 'mute', textContent: '還沒查過。會用姓名、單位、職稱上網搜尋現職、近況與學經歷，不會送出備註。' })); return; }
@@ -1664,7 +1687,7 @@ function renderRvWeb() {
   const j = cardWeb.get(cur.id) || {}, w = cur.web || j.web;
   $('btnRvWeb').disabled = !!j.run;
   $('btnRvWeb').textContent = j.run ? '查詢中…' : w ? '重新查詢' : '從網路蒐集此人資訊';
-  $('rvWebSt').textContent = j.run ? '約 30 秒到 1 分鐘，可以先存檔' : '';
+  $('rvWebSt').textContent = j.run ? '查詢中，約 1 到 3 分鐘，可以先存檔' : ''; $('rvWebSt').classList.toggle('busy', !!j.run);
   const b = $('rvWeb'); b.textContent = '';
   if (j.err && !j.run) b.append(el('p', { style: 'color:var(--bad);margin:6px 0 0', textContent: '查詢失敗：' + j.err }));
   if (w) b.append(webEl(w, { short: true }));
@@ -1742,14 +1765,14 @@ async function runWq() {
   const q = $('wq').value.trim();
   if (!q) { status('請輸入姓名與職銜，或先拍照', 2000); return; }
   if (wqRun) return;
-  wqRun = true; $('wqSt').textContent = 'AI 正在上網搜尋，約需 1 到 3 分鐘；可以先去做別的事。'; renderWq();
+  wqRun = true; $('wqSt').textContent = 'AI 正在上網搜尋，約需 1 到 3 分鐘；可以先去做別的事。'; $('wqSt').classList.add('busy'); renderWq();
   try {
     const w = await research({ query: q, name: q.split(/\s+/)[0] }, m => { $('wqSt').textContent = m; });
     wqLast = { q, w, people: wqLast?.people || [] }; saveWq();
     $('wqSt').textContent = '';
     status('網路蒐集完成：' + (w.name || q), 2500);
   } catch (e) { $('wqSt').textContent = '查詢失敗：' + webErr(e); }
-  finally { wqRun = false; renderWq(); }
+  finally { wqRun = false; $('wqSt').classList.remove('busy'); renderWq(); }
 }
 $('btnWq').onclick = runWq;
 $('wq').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runWq(); } });
