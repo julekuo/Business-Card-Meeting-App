@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.12.0';
+const APP_VERSION = '2.13.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-24';
 const CHANGES = [
+  'v2.13.0（2026-12-24）：主分頁左右滑動改為整個畫面都能滑（含空白處、標題列、底部分頁列），並加上跟手與滑入動畫；只有月曆格子、星期列表（換月／換週）與輸入欄位不算。新增行程可拍照或匯入圖片／PDF（開會通知單、公文、邀請函）自動填入標題、日期時間、地點與出席對象',
   'v2.12.0（2026-12-24）：行事曆改版：「正工程司」「私人」身份行事曆（在您的 Google 帳號各建一本日曆，可勾選同時顯示；需重新登入一次並允許）；每本行事曆有自己的標籤名稱與顏色；月曆跨日行程顯示成色帶、格子加大；新增「星期」檢視（每天一列）；行事曆設定頁（預設檢視、一週起始日、國定假日、聯絡人生日、標籤管理）；新增行程可選行事曆與標籤；主分頁可左右滑動切換',
   'v2.11.0（2026-12-23）：新增「行事曆」分頁：月曆顯示 Google 主日曆行程與國定假日，有會面紀錄的行程以橘色標示；點行程可看會面對象、重點摘要與每位對象上次見面的重點；沒有紀錄的行程可一鍵「寫會面紀錄」（帶入時間地點並連結該行程）；可在 App 內新增、編輯、刪除行程（整天、重複、提醒）；左右滑動換月，離線時顯示上次讀到的行程',
   'v2.10.0（2026-12-15）：新增「Claude收件匣」：Claude 把名片或會面寫進試算表的收件匣分頁，App 同步時自動匯入；名片照一般流程建 Google 聯絡人，只有姓名相同的人先放進待確認；會面的對象或事項對不上、沒有日期或疑似重複時放進「確認辨識結果」核對；匯入後從收件匣刪除',
@@ -266,6 +267,7 @@ function pushHere(kind, id) {
   else { hist = []; backTo = view || 'search'; }
 }
 function show(v) {
+  const from = view;
   view = v;
   if (updReady) setTimeout(applyUpdate, 0);
   for (const x of VIEWS) $('v-' + x).classList.toggle('hide', x !== v);
@@ -279,6 +281,14 @@ function show(v) {
   if (v === 'settings') refreshLocal();
   if (v === 'meet') refreshDocs();
   if (v === 'cal') renderCal();
+  tabAnim(from, v);
+}
+// 主分頁切換的滑入動畫：往右邊的分頁從右滑入，往左邊的從左滑入
+function tabAnim(a, b) {
+  const i = TABS.indexOf(a), j = TABS.indexOf(b), sec = $('v-' + b);
+  if (i < 0 || j < 0 || i === j || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  sec.classList.remove('inL', 'inR'); void sec.offsetWidth; sec.classList.add(j > i ? 'inL' : 'inR');
+  setTimeout(() => sec.classList.remove('inL', 'inR'), 300);
 }
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.tab);
 $('btnBackTop').onclick = () => { if (view === 'cal') { calMode = calMode === 'edit' && calEditing ? 'detail' : 'month'; renderCal(); return; } if (view === 'review') { cur = null; show('cards'); } else if (view === 'docs') show('meet'); else if (hist.length) { const [k, id] = hist.pop(); if (k === 'p') openPerson(id, null, 'back'); else openGroup(id, 'back'); } else show(backTo); };
@@ -3226,7 +3236,8 @@ function openEvEdit(e) {
   if (![...$('ceRemind').options].some(o => o.value === $('ceRemind').value)) $('ceRemind').value = 'default';
   $('ceRepeat').value = ''; $('ceUntil').value = '';
   $('ceRepeat').disabled = !!e?.rec; $('ceRecNote').classList.toggle('hide', !e?.rec);
-  $('ceErr').textContent = '';
+  $('ceErr').textContent = ''; $('ceScanSt').textContent = ''; $('ceScanPick').textContent = '';
+  $('ceScanBox').classList.toggle('hide', !!e);
   ceLabels(); ceToggle();
   calMode = 'edit'; renderCal(); scrollTo(0, 0);
 }
@@ -3363,24 +3374,80 @@ for (const b of document.querySelectorAll('#calViewSw button')) b.onclick = () =
 for (const id of ['calGrid', 'calWeek']) { let x0 = null, y0 = 0; const g = $(id);
   g.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   g.addEventListener('touchend', e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) calStep(dx < 0 ? 1 : -1); }, { passive: true }); }
-// 主分頁左右滑動切換（名片 ↔ 會面 ↔ 行事曆 ↔ 查詢 ↔ 設定）；月曆、表單欄位、螢幕邊緣開始的滑動不算
-{ let sx = null, sy = 0, st = 0;
-  document.querySelector('main').addEventListener('touchstart', e => {
-    sx = null;
+// 主分頁左右滑動切換（名片 ↔ 會面 ↔ 行事曆 ↔ 查詢 ↔ 設定）
+// 整個畫面（含空白處、標題列、底部分頁列）都可以滑；只有月曆格子、星期列表（換月／換週）、可左右捲動的標籤列、輸入欄位與螢幕最邊緣不算
+{ let sx = null, sy = 0, st = 0, dir = 0, sec = null;
+  const reset = () => { if (sec) { sec.style.transition = 'transform .18s ease, opacity .18s ease'; sec.style.transform = ''; sec.style.opacity = ''; const x = sec; setTimeout(() => { x.style.transition = ''; }, 200); } sec = null; dir = 0; };
+  document.addEventListener('touchstart', e => {
+    sx = null; dir = 0;
     if (e.touches.length > 1 || !TABS.includes(view) || (view === 'cal' && calMode !== 'month')) return;
+    if (!$('viewer').classList.contains('hide')) return;
     const t = e.touches[0];
-    if (t.clientX < 28 || t.clientX > innerWidth - 28) return;
-    if (e.target.closest('input,textarea,select,#calGrid,#calWeek,.viewer,.noswipe')) return;
-    sx = t.clientX; sy = t.clientY; st = Date.now();
+    if (t.clientX < 24 || t.clientX > innerWidth - 24) return;
+    if (e.target.closest('input,textarea,select,#calGrid,#calWeek,.noswipe,.viewer,.thumbs,pre')) return;
+    sx = t.clientX; sy = t.clientY; st = Date.now(); sec = $('v-' + view);
   }, { passive: true });
-  document.querySelector('main').addEventListener('touchend', e => {
+  document.addEventListener('touchmove', e => {
     if (sx == null) return;
+    const dx = e.touches[0].clientX - sx, dy = e.touches[0].clientY - sy;
+    if (!dir) { if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return; dir = Math.abs(dx) > Math.abs(dy) * 1.5 ? 1 : -1; if (dir < 0) { sx = null; return; } }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const j = TABS.indexOf(view) + (dx < 0 ? 1 : -1), edge = j < 0 || j >= TABS.length;
+    sec.style.transform = `translateX(${dx * (edge ? 0.15 : 0.45)}px)`; sec.style.opacity = String(1 - Math.min(Math.abs(dx) / innerWidth, 0.5));
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (sx == null) { reset(); return; }
     const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
-    if (Math.abs(dx) < 80 || Math.abs(dx) < Math.abs(dy) * 2 || Date.now() - st > 700) return;
-    if (String(getSelection?.() || '')) return;
+    const fast = Date.now() - st < 300 && Math.abs(dx) > 40;
+    const ok = dir > 0 && (Math.abs(dx) > innerWidth * 0.25 || fast) && Math.abs(dx) > Math.abs(dy) * 1.5 && !String(getSelection?.() || '');
     const j = TABS.indexOf(view) + (dx < 0 ? 1 : -1);
-    if (j >= 0 && j < TABS.length) show(TABS[j]);
-  }, { passive: true }); }
+    if (!ok || j < 0 || j >= TABS.length) { reset(); return; }
+    const x = sec; sec = null; x.style.transition = ''; x.style.transform = ''; x.style.opacity = '';
+    show(TABS[j]);
+  }, { passive: true });
+  document.addEventListener('touchcancel', () => { sx = null; reset(); }, { passive: true }); }
+/* ---------- 新增行程：拍照或匯入圖片辨識（沿用會面紀錄的文件辨識） ---------- */
+async function ceScan(list) {
+  const fs = [...(list || [])].slice(0, 8); if (!fs.length) return;
+  const st = $('ceScanSt'), pick = $('ceScanPick'); pick.textContent = '';
+  if (!AI_URL) { st.textContent = '尚未設定 AI 辨識服務（設定頁）'; return; }
+  if (!token) { st.textContent = '請先登入'; return; }
+  st.textContent = '辨識中…（約 10–30 秒）';
+  try {
+    const files = [];
+    for (const f of fs) {
+      if (/^image\//.test(f.type)) { const p = await loadPhoto(f); files.push({ name: f.name, mediaType: 'image/jpeg', data: p.b64 }); }
+      else if (f.type === 'application/pdf') files.push({ name: f.name, mediaType: 'application/pdf', data: await toB64(f) });
+    }
+    if (!files.length) { st.textContent = '請選圖片或 PDF'; return; }
+    const r = await ai('scanDocs', { files, today: today() });
+    const ms = (r.meetings || []).filter(m => m.date || m.topic);
+    if (!ms.length) { st.textContent = '讀不到日期或主題，請手動填寫'; return; }
+    if (ms.length === 1) { ceFill(ms[0]); return; }
+    st.textContent = `找到 ${ms.length} 個行程，選一個填入：`;
+    for (const m of ms) { const b = el('button', { type: 'button', className: 'lchip', textContent: [m.date, m.time, m.topic].filter(Boolean).join(' ') }); b.onclick = () => ceFill(m); pick.append(b); }
+  } catch (e) { st.textContent = e.login ? 'Google 登入已過期，請重新登入' : '辨識失敗：' + e.message; }
+}
+function ceFill(m) {
+  if (m.topic) $('ceTitle').value = m.topic;
+  if (m.date) { $('ceSD').value = m.date; $('ceED').value = m.date; }
+  if (m.time && /^\d{1,2}:\d{2}/.test(m.time)) {
+    $('ceAllDay').checked = false;
+    const [h, mi] = m.time.split(':').map(Number), a = new Date(2000, 0, 1, h, mi), b = new Date(a.getTime() + (m.duration_min || 60) * 60000);
+    $('ceST').value = hm(a); $('ceET').value = hm(b); if (b.getDate() !== 1 && $('ceSD').value) $('ceED').value = addDays($('ceSD').value, 1);
+  } else if (m.date) $('ceAllDay').checked = true;
+  if (m.place) $('cePlace').value = m.place;
+  const ppl = (m.people || []).filter(p => p.name).map(p => [p.name, p.title, p.org].filter(Boolean).join(' '));
+  const note = [m.summary, ppl.length ? '出席／對象：' + ppl.join('、') : ''].filter(Boolean).join('\n');
+  if (note) $('ceNote').value = $('ceNote').value.trim() ? $('ceNote').value + '\n' + note : note;
+  // 標題或文件類型有「會」字，且這本行事曆有「會議」或「會面」標籤時，自動選上
+  if (!ceColor) { const b = bookOf($('ceBook').value), t = (m.topic || '') + (m.doc_type || ''); const l = b.labels.find(x => /會議/.test(x[1]) && /會議|開會|會勘|研商|說明會/.test(t)) || (ppl.length ? b.labels.find(x => /會面/.test(x[1])) : null); if (l) ceColor = String(l[0]); }
+  ceLabels(); ceToggle();
+  $('ceScanSt').textContent = '已填入，請核對後存檔' + (m.date ? '' : '（文件上沒有日期）');
+  $('ceScanPick').textContent = '';
+}
+$('ceCam').onchange = e => { ceScan(e.target.files); e.target.value = ''; };
+$('cePick').onchange = e => { ceScan(e.target.files); e.target.value = ''; };
 
 /* ================= 開始 ================= */
 async function boot() {

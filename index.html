@@ -230,6 +230,12 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
 .lrow select,.lrow input{margin:0}
 .lrow button{min-height:38px;padding:0}
 .csel{font-weight:600}
+@keyframes tabInL{from{transform:translateX(28%);opacity:.2}to{transform:none;opacity:1}}
+@keyframes tabInR{from{transform:translateX(-28%);opacity:.2}to{transform:none;opacity:1}}
+section.inL{animation:tabInL .24s cubic-bezier(.2,.8,.2,1)}
+section.inR{animation:tabInR .24s cubic-bezier(.2,.8,.2,1)}
+@media (prefers-reduced-motion:reduce){section.inL,section.inR{animation:none}}
+body{overflow-x:hidden}
 </style>
 </head>
 <body>
@@ -404,6 +410,15 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
     <div id="calSetup" class="card hide"></div>
     <div id="calEdit" class="card hide">
       <h2 id="ceHead">新增行程</h2>
+      <div class="note" id="ceScanBox" style="margin-bottom:6px">
+        <div class="row" style="margin:0">
+          <label class="btn ghost small">拍照<input type="file" accept="image/*" capture="environment" id="ceCam"></label>
+          <label class="btn ghost small">選圖片或 PDF<input type="file" multiple accept="image/*,application/pdf" id="cePick"></label>
+        </div>
+        <p class="mute" style="margin:6px 0 0;font-size:13px">拍開會通知單、公文或邀請函，自動填入標題、時間、地點與出席對象。</p>
+        <p class="prog" id="ceScanSt" style="margin:6px 0 0"></p>
+        <div class="lchips" id="ceScanPick"></div>
+      </div>
       <label class="f">標題<input type="text" id="ceTitle" autocomplete="off"></label>
       <label class="f">行事曆<select id="ceBook"></select></label>
       <div class="f">標籤</div>
@@ -647,7 +662,7 @@ ul.chg{margin:6px 0 0;padding-left:20px;font-size:13px;color:var(--mute)}
   <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
   <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
 </div>
-<script src="config.js?v=2.12.0"></script>
-<script src="app.js?v=2.12.0"></script>
+<script src="config.js?v=2.13.0"></script>
+<script src="app.js?v=2.13.0"></script>
 </body>
 </html>
