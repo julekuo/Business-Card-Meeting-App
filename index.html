@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#173f5f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="名片">
-<title>名片</title>
+<meta name="apple-mobile-web-app-title" content="人脈曆">
+<title>人脈曆</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-512.png">
 <style>
@@ -392,7 +392,7 @@ body{overflow-x:hidden}
         </div>
         <div class="row" style="margin-top:8px;justify-content:space-between">
           <span class="seg" id="calViewSw"><button type="button" data-v="month">月</button><button type="button" data-v="week">週</button></span>
-          <span class="row" style="margin:0;gap:6px"><button type="button" class="ghost small" id="calToday">今天</button><button type="button" class="ghost small" id="calSetBtn" aria-label="行事曆設定">⚙</button></span>
+          <span class="row" style="margin:0;gap:6px"><button type="button" class="ghost small" id="calToday">今天</button><button type="button" class="ghost small" id="calSetBtn">⚙ 設定</button></span>
         </div>
         <div class="bchips noswipe" id="calBooks"></div>
         <div class="cgrid" id="calGrid" role="grid" aria-label="月曆"></div>
@@ -599,6 +599,11 @@ body{overflow-x:hidden}
   <!-- 設定 -->
   <section class="hide" id="v-settings">
     <div class="card">
+      <h2>行事曆</h2>
+      <p class="mute" style="margin:0">檢視方式、一週起始日、假日與生日、預設行事曆與提醒、各行事曆的標籤。</p>
+      <div class="row"><button class="small" type="button" id="btnCalSet">行事曆設定</button></div>
+    </div>
+    <div class="card">
       <div class="who"><img id="avatar" alt=""><div><b id="name"></b><span class="mute" id="email"></span></div></div>
       <div class="row"><button class="ghost small" type="button" id="btnOut">登出</button></div>
     </div>
@@ -662,7 +667,7 @@ body{overflow-x:hidden}
   <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
   <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
 </div>
-<script src="config.js?v=2.13.0"></script>
-<script src="app.js?v=2.13.0"></script>
+<script src="config.js?v=2.14.0"></script>
+<script src="app.js?v=2.14.0"></script>
 </body>
 </html>

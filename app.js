@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.13.0';
+const APP_VERSION = '2.14.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-24';
 const CHANGES = [
+  'v2.14.0（2026-12-24）：App 改名為「人脈曆」並換上新圖示（月曆裡用線串起的人像）；「設定」分頁新增「行事曆設定」入口，行事曆上的按鈕改為「⚙ 設定」；行事曆設定新增「新增行程預設放在哪本行事曆」與「預設提醒」',
   'v2.13.0（2026-12-24）：主分頁左右滑動改為整個畫面都能滑（含空白處、標題列、底部分頁列），並加上跟手與滑入動畫；只有月曆格子、星期列表（換月／換週）與輸入欄位不算。新增行程可拍照或匯入圖片／PDF（開會通知單、公文、邀請函）自動填入標題、日期時間、地點與出席對象',
   'v2.12.0（2026-12-24）：行事曆改版：「正工程司」「私人」身份行事曆（在您的 Google 帳號各建一本日曆，可勾選同時顯示；需重新登入一次並允許）；每本行事曆有自己的標籤名稱與顏色；月曆跨日行程顯示成色帶、格子加大；新增「星期」檢視（每天一列）；行事曆設定頁（預設檢視、一週起始日、國定假日、聯絡人生日、標籤管理）；新增行程可選行事曆與標籤；主分頁可左右滑動切換',
   'v2.11.0（2026-12-23）：新增「行事曆」分頁：月曆顯示 Google 主日曆行程與國定假日，有會面紀錄的行程以橘色標示；點行程可看會面對象、重點摘要與每位對象上次見面的重點；沒有紀錄的行程可一鍵「寫會面紀錄」（帶入時間地點並連結該行程）；可在 App 內新增、編輯、刪除行程（整天、重複、提醒）；左右滑動換月，離線時顯示上次讀到的行程',
@@ -2319,7 +2320,7 @@ const calBody = m => {
   const names = m.parts.map(p => p.name).join('、');
   return {
     summary: '會面：' + (m.topic ? m.topic + (names ? '（' + names + '）' : '') : names || '會面'),
-    location: m.place || '', description: [(m.orgs || []).length && '相關事項：' + m.orgs.map(o => o.name).join('、'), names && '對象：' + names, m.summary || m.content, '（由名片會面紀錄 App 建立）'].filter(Boolean).join('\n\n'),
+    location: m.place || '', description: [(m.orgs || []).length && '相關事項：' + m.orgs.map(o => o.name).join('、'), names && '對象：' + names, m.summary || m.content, '（由人脈曆 App 建立）'].filter(Boolean).join('\n\n'),
     start: { dateTime: iso(start), timeZone: 'Asia/Taipei' }, end: { dateTime: iso(end), timeZone: 'Asia/Taipei' }
   };
 };
@@ -2865,7 +2866,7 @@ const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.get
 const hm = d => pad2(d.getHours()) + ':' + pad2(d.getMinutes());
 const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
 const hasBooks = () => tokenScope.includes(SCOPE_APPCAL);
-let calSet = { view: 'month', ws: 0, hol: true, bday: true, last: '' };
+let calSet = { view: 'month', ws: 0, hol: true, bday: true, last: '', book: '', remind: 'default' };
 try { Object.assign(calSet, JSON.parse(localStorage.getItem('calSet') || '{}')); } catch (e) {}
 const saveCalSet = () => { try { localStorage.setItem('calSet', JSON.stringify(calSet)); } catch (e) {} };
 let calVis = {}; try { calVis = JSON.parse(localStorage.getItem('calVis') || '{}'); } catch (e) {}
@@ -2897,7 +2898,7 @@ async function ensureBooks() {
     status('正在建立「正工程司」「私人」行事曆…');
     const rows = [];
     for (const [i, b] of DEFAULT_BOOKS.entries()) {
-      const c = await gfetch(CAL_API.slice(0, -1), { method: 'POST', json: { summary: b.name, timeZone: 'Asia/Taipei', description: '由名片會面紀錄 App 建立' } });
+      const c = await gfetch(CAL_API.slice(0, -1), { method: 'POST', json: { summary: b.name, timeZone: 'Asia/Taipei', description: '由人脈曆 App 建立' } });
       rows.push([uid('B'), b.name, c.id, b.color, JSON.stringify(b.labels), String(i + 1), nowStr()]);
     }
     rows.push([uid('B'), 'Google 主日曆', 'primary', '7', '[]', '9', nowStr()]);
@@ -3222,7 +3223,8 @@ function openEvEdit(e) {
   calEditing = e || null;
   const bs = books(), sel = $('ceBook'); sel.textContent = '';
   for (const b of bs) sel.append(el('option', { value: b.cal, textContent: b.name }));
-  sel.value = e ? e.cal : (bs.some(b => b.cal === calSet.last) ? calSet.last : (bs.find(b => b.cal !== 'primary') || bs[0]).cal);
+  const pref = calSet.book === 'last' || !calSet.book ? calSet.last : calSet.book;
+  sel.value = e ? e.cal : (bs.some(b => b.cal === pref) ? pref : (bs.find(b => b.cal !== 'primary') || bs[0]).cal);
   sel.disabled = !!e?.rec;
   ceColor = e ? String(e.colorId || '') : '';
   const sd = e ? e.sd : calSel, st = e ? e.st : (() => { const n = new Date(); n.setMinutes(0); n.setHours(Math.min(n.getHours() + 1, 22)); return hm(n); })();
@@ -3232,7 +3234,7 @@ function openEvEdit(e) {
   $('ceSD').value = sd; $('ceST').value = e && !e.allDay ? e.st : st;
   $('ceED').value = e ? e.ed : sd; $('ceET').value = e && !e.allDay ? e.et : t1;
   $('cePlace').value = e ? e.location : ''; $('ceNote').value = e ? e.desc : '';
-  const rm = e?.reminders; $('ceRemind').value = !rm || rm.useDefault ? 'default' : (rm.overrides?.[0] ? String(rm.overrides[0].minutes) : 'none');
+  const rm = e?.reminders; $('ceRemind').value = !e ? (calSet.remind || 'default') : !rm || rm.useDefault ? 'default' : (rm.overrides?.[0] ? String(rm.overrides[0].minutes) : 'none');
   if (![...$('ceRemind').options].some(o => o.value === $('ceRemind').value)) $('ceRemind').value = 'default';
   $('ceRepeat').value = ''; $('ceUntil').value = '';
   $('ceRepeat').disabled = !!e?.rec; $('ceRecNote').classList.toggle('hide', !e?.rec);
@@ -3314,6 +3316,11 @@ function renderCalSet() {
     el('div', { className: 'row', style: 'margin-top:4px' }, radio('cws', '0', '星期日', String(calSet.ws), v => { calSet.ws = +v; saveCalSet(); }), radio('cws', '1', '星期一', String(calSet.ws), v => { calSet.ws = +v; saveCalSet(); })));
   const chk = (txt, key) => { const c = el('input', { type: 'checkbox', checked: !!calSet[key] }); c.onchange = () => { calSet[key] = c.checked; saveCalSet(); if (key === 'hol') calDrop(); }; return el('label', { className: 'chk' }, c, txt); };
   box.append(el('div', { className: 'f', textContent: '顯示' }), chk('國定假日與紀念日', 'hol'), chk('聯絡人生日（Google 聯絡人、人物頁）', 'bday'));
+  const bsel = el('select'); bsel.append(el('option', { value: 'last', textContent: '上次使用的行事曆' })); for (const b of books()) bsel.append(el('option', { value: b.cal, textContent: b.name }));
+  bsel.value = calSet.book || 'last'; bsel.onchange = () => { calSet.book = bsel.value; saveCalSet(); };
+  const rsel = el('select'); for (const o of $('ceRemind').options) rsel.append(el('option', { value: o.value, textContent: o.textContent }));
+  rsel.value = calSet.remind || 'default'; rsel.onchange = () => { calSet.remind = rsel.value; saveCalSet(); };
+  box.append(el('div', { className: 'two' }, el('label', { className: 'f' }, '新增行程預設放在', bsel), el('label', { className: 'f' }, '新增行程預設提醒', rsel)));
   if (token && hasCal() && !hasBooks()) box.append(el('p', { className: 'note', textContent: '「正工程司」「私人」行事曆尚未啟用：回到行事曆按「重新登入」並允許即可。' }));
   for (const b of books()) {
     const sec = el('div', { className: 'evsec' });
@@ -3348,7 +3355,7 @@ function renderCalSet() {
     nb.onclick = async () => {
       const name = prompt('新行事曆名稱'); if (!name || !name.trim()) return;
       try {
-        const c = await gfetch(CAL_API.slice(0, -1), { method: 'POST', json: { summary: name.trim(), timeZone: 'Asia/Taipei', description: '由名片會面紀錄 App 建立' } });
+        const c = await gfetch(CAL_API.slice(0, -1), { method: 'POST', json: { summary: name.trim(), timeZone: 'Asia/Taipei', description: '由人脈曆 App 建立' } });
         const op = { s: '行事曆', t: 'append', rows: [[uid('B'), name.trim(), c.id, '7', '[]', String(books().length + 1), nowStr()]] };
         await applyRemote(op); applyLocal(op); saveCacheSoon(); calDrop(); renderCalSet();
       } catch (e) { status('建立失敗：' + e.message, 3000); }
@@ -3368,6 +3375,7 @@ $('calToday').onclick = () => { const d = new Date(); calMonth = new Date(d.getF
 $('calAdd').onclick = () => openEvEdit(null);
 $('calFab').onclick = () => openEvEdit(null);
 $('calSetBtn').onclick = () => { calMode = 'set'; renderCal(); scrollTo(0, 0); };
+$('btnCalSet').onclick = () => { calMode = 'set'; show('cal'); };
 $('calBooksBtn').onclick = login;
 for (const b of document.querySelectorAll('#calViewSw button')) b.onclick = () => { calSet.view = b.dataset.v; saveCalSet(); renderCal(); };
 // 在月曆、週列表上左右滑：換月或換週
