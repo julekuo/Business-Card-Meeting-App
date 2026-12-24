@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.16.0';
+const APP_VERSION = '2.17.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-24';
 const CHANGES = [
+  'v2.17.0（2026-12-24）：行事曆設定新增「搬移行程」，可把 Google 主日曆的行程整批搬到「正工程司」等行事曆（事件 ID 不變，會面連結、提醒、重複設定都保留）；新增「會面紀錄同步的行程放在」設定，預設「正工程司」，並自動套「會面」標籤顏色；會面表單選既有行程時，會查所有行事曆',
   'v2.16.0（2026-12-24）：設定頁新增「介面顏色」：7 組配色可選（含配合新圖示的青綠），也能自訂主色與強調色；外觀可選跟隨系統、淺色或深色',
   'v2.15.1（2026-12-24）：換上新的 App 圖示（立體月曆、名片與會面圖示）',
   'v2.15.0（2026-12-24）：新增行程可加「會面對象」（從聯絡人挑選，或拍照辨識到的出席者）；有對象的行程會同時建立「預定會面」，行事曆上標「預定會面」，打開可看每位對象上次見面的重點（會前準備）；會面結束後，行事曆最上方列出「待補會面紀錄」，可直接寫紀錄或略過；刪除行程時，沒寫內容的預定會面一起刪除',
@@ -2248,8 +2249,14 @@ async function calEvents(date) {
   if (!hasCal() || !date) return [];
   const hit = evCache.get(date); if (hit && Date.now() - hit.t < 300000) return hit.list;
   const next = ymd(new Date(new Date(date + 'T12:00:00').getTime() + 864e5));
-  const r = await gfetch('https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=30&timeMin=' + encodeURIComponent(date + 'T00:00:00+08:00') + '&timeMax=' + encodeURIComponent(next + 'T00:00:00+08:00'));
-  const list = (r.items || []).filter(e => e.status !== 'cancelled').map(e => ({ id: e.id, summary: e.summary || '（無標題）', location: e.location || '', start: e.start?.dateTime || e.start?.date || '', end: e.end?.dateTime || e.end?.date || '' }));
+  const list = [];
+  await Promise.all(books().map(async b => {
+    try {
+      const r = await gfetch(CAL_API + encodeURIComponent(b.cal) + '/events?singleEvents=true&orderBy=startTime&maxResults=30&timeMin=' + encodeURIComponent(date + 'T00:00:00+08:00') + '&timeMax=' + encodeURIComponent(next + 'T00:00:00+08:00'));
+      list.push(...(r.items || []).filter(e => e.status !== 'cancelled').map(e => ({ id: e.id, summary: e.summary || '（無標題）', location: e.location || '', start: e.start?.dateTime || e.start?.date || '', end: e.end?.dateTime || e.end?.date || '' })));
+    } catch (e) { if (b.cal === 'primary') throw e; }
+  }));
+  list.sort((a, b) => a.start.localeCompare(b.start));
   evCache.set(date, { t: Date.now(), list });
   return list;
 }
@@ -2354,11 +2361,16 @@ async function saveMeeting(it) {
     let ev = row?.[6] || '';
     const body = calBody(m);
     if (ev) {
-      try { await gfetch('https://www.googleapis.com/calendar/v3/calendars/primary/events/' + encodeURIComponent(ev), { method: 'PATCH', json: body }); }
-      catch (e) { if (e.status === 404 || e.status === 410) ev = ''; else throw e; }
+      // 事件可能在會面行事曆或主日曆（搬移前建立的），依序找
+      let ok = false;
+      for (const c of [...new Set([meetCal(), 'primary'])]) {
+        try { await gfetch(CAL_API + encodeURIComponent(c) + '/events/' + encodeURIComponent(ev), { method: 'PATCH', json: body }); ok = true; break; }
+        catch (e) { if (e.status !== 404 && e.status !== 410) throw e; }
+      }
+      if (!ok) ev = '';
     }
     if (!ev) {
-      ev = (await gfetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', { method: 'POST', json: body })).id;
+      ev = (await gfetch(CAL_API + encodeURIComponent(meetCal()) + '/events', { method: 'POST', json: Object.assign(body, meetColor()) })).id;
       const op = { s: '會面', t: 'upsert', row: padRow(Object.assign([], row || [], { 6: ev }), SHEETS['會面'].length) };
       op.row[0] = it.mid;
       await applyRemote(op); applyLocal(op);
@@ -2923,6 +2935,26 @@ async function saveBook(b, patch) {
   if (patch.name && b.cal !== 'primary' && patch.name !== b.name) await gfetch(CAL_API + encodeURIComponent(b.cal), { method: 'PATCH', json: { summary: patch.name } }).catch(() => {});
 }
 
+// 會面同步的行程放在哪本行事曆：設定值，否則「正工程司」，都沒有就主日曆
+function meetCal() {
+  const bs = books();
+  if (calSet.meet && bs.some(b => b.cal === calSet.meet)) return calSet.meet;
+  return (bs.find(b => b.name === '正工程司') || bs.find(b => b.cal === 'primary') || bs[0]).cal;
+}
+function meetColor() { const l = bookOf(meetCal()).labels.find(x => /會面/.test(x[1])); return l ? { colorId: String(l[0]) } : {}; }
+// 搬移行程：用 Google 日曆的 move，事件 ID 不變（會面紀錄的連結不會斷）；重複行程整個系列一起搬
+async function moveScan(from) {
+  const items = []; let pt = '';
+  do { const r = await gfetch(CAL_API + encodeURIComponent(from) + '/events?maxResults=2500&showDeleted=false' + (pt ? '&pageToken=' + encodeURIComponent(pt) : '')); items.push(...(r.items || [])); pt = r.nextPageToken || ''; } while (pt);
+  const ok = [], skip = [];
+  for (const e of items) {
+    if (e.status === 'cancelled' || e.recurringEventId) continue; // 重複行程的單次例外會跟著系列搬
+    if (e.eventType && !['default', 'outOfOffice', 'focusTime'].includes(e.eventType)) { skip.push([e, e.eventType === 'fromGmail' ? 'Gmail 自動建立' : '特殊類型']); continue; }
+    if (e.organizer && !e.organizer.self) { skip.push([e, '別人邀請的']); continue; }
+    ok.push(e);
+  }
+  return { ok, skip };
+}
 function normEv(e, cal) {
   const allDay = !!e.start?.date;
   const s = allDay ? e.start.date : e.start?.dateTime || '', en = allDay ? e.end?.date || addDays(s, 1) : e.end?.dateTime || s;
@@ -3376,6 +3408,46 @@ function renderCalSet() {
   const rsel = el('select'); for (const o of $('ceRemind').options) rsel.append(el('option', { value: o.value, textContent: o.textContent }));
   rsel.value = calSet.remind || 'default'; rsel.onchange = () => { calSet.remind = rsel.value; saveCalSet(); };
   box.append(el('div', { className: 'two' }, el('label', { className: 'f' }, '新增行程預設放在', bsel), el('label', { className: 'f' }, '新增行程預設提醒', rsel)));
+  const msel = el('select'); for (const b of books()) msel.append(el('option', { value: b.cal, textContent: b.name }));
+  msel.value = meetCal(); msel.onchange = () => { calSet.meet = msel.value; saveCalSet(); };
+  box.append(el('label', { className: 'f' }, '會面紀錄同步的行程放在', msel));
+  // 搬移行程
+  if (hasBooks() && books().length > 1) {
+    const mv = el('div', { className: 'evsec' }, el('h3', { textContent: '搬移行程' }), el('p', { className: 'mute', style: 'margin:0', textContent: '把一本行事曆的行程整批搬到另一本。事件本身不變（會面紀錄的連結、提醒、重複設定都保留）；別人邀請的、Gmail 自動建立的不能搬，會略過。' }));
+    const fs = el('select'), ts = el('select');
+    for (const b of books()) { fs.append(el('option', { value: b.cal, textContent: b.name })); ts.append(el('option', { value: b.cal, textContent: b.name })); }
+    fs.value = 'primary'; ts.value = (books().find(b => b.name === '正工程司') || books().find(b => b.cal !== 'primary')).cal;
+    const go = el('button', { type: 'button', className: 'small', textContent: '檢查要搬的行程' }), out = el('div', { className: 'mute', style: 'margin-top:8px' });
+    let plan = null;
+    go.onclick = async () => {
+      if (fs.value === ts.value) { out.textContent = '來源和目的地是同一本'; return; }
+      go.disabled = true;
+      try {
+        if (!plan) {
+          out.textContent = '讀取中…';
+          plan = await moveScan(fs.value);
+          const rec = plan.ok.filter(e => e.recurrence).length;
+          out.textContent = `可以搬 ${plan.ok.length} 筆（其中 ${rec} 個是重複行程系列），略過 ${plan.skip.length} 筆。` + (plan.skip.length ? '略過：' + plan.skip.slice(0, 6).map(([e, w]) => `${e.summary || '（無標題）'}（${w}）`).join('、') + (plan.skip.length > 6 ? '…' : '') : '');
+          go.textContent = `確定搬到「${bookOf(ts.value).name}」`;
+          if (!plan.ok.length) { plan = null; go.textContent = '檢查要搬的行程'; }
+        } else {
+          let n = 0; const bad = [];
+          for (const e of plan.ok) {
+            try { await gfetch(CAL_API + encodeURIComponent(fs.value) + '/events/' + encodeURIComponent(e.id) + '/move?destination=' + encodeURIComponent(ts.value), { method: 'POST', json: {} }); n++; }
+            catch (x) { bad.push(`${e.summary || '（無標題）'}：${x.message}`); }
+            if ((n + bad.length) % 5 === 0) out.textContent = `搬移中… ${n + bad.length} / ${plan.ok.length}`;
+          }
+          if (fs.value === 'primary' && calSet.meet !== ts.value && (books().find(b => b.name === '正工程司')?.cal === ts.value)) { calSet.meet = ts.value; saveCalSet(); }
+          out.textContent = `完成：搬了 ${n} 筆` + (bad.length ? `，${bad.length} 筆失敗：${bad.slice(0, 5).join('；')}` : '。');
+          plan = null; go.textContent = '檢查要搬的行程'; calDrop(); evCache.clear();
+        }
+      } catch (x) { out.textContent = '失敗：' + x.message; plan = null; go.textContent = '檢查要搬的行程'; }
+      finally { go.disabled = false; }
+    };
+    fs.onchange = ts.onchange = () => { plan = null; go.textContent = '檢查要搬的行程'; out.textContent = ''; };
+    mv.append(el('div', { className: 'two' }, el('label', { className: 'f' }, '從', fs), el('label', { className: 'f' }, '搬到', ts)), el('div', { className: 'row' }, go), out);
+    box.append(mv);
+  }
   if (token && hasCal() && !hasBooks()) box.append(el('p', { className: 'note', textContent: '「正工程司」「私人」行事曆尚未啟用：回到行事曆按「重新登入」並允許即可。' }));
   for (const b of books()) {
     const sec = el('div', { className: 'evsec' });
