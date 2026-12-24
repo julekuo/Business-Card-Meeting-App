@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.15.1';
+const APP_VERSION = '2.16.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-24';
 const CHANGES = [
+  'v2.16.0（2026-12-24）：設定頁新增「介面顏色」：7 組配色可選（含配合新圖示的青綠），也能自訂主色與強調色；外觀可選跟隨系統、淺色或深色',
   'v2.15.1（2026-12-24）：換上新的 App 圖示（立體月曆、名片與會面圖示）',
   'v2.15.0（2026-12-24）：新增行程可加「會面對象」（從聯絡人挑選，或拍照辨識到的出席者）；有對象的行程會同時建立「預定會面」，行事曆上標「預定會面」，打開可看每位對象上次見面的重點（會前準備）；會面結束後，行事曆最上方列出「待補會面紀錄」，可直接寫紀錄或略過；刪除行程時，沒寫內容的預定會面一起刪除',
   'v2.14.0（2026-12-24）：App 改名為「人脈曆」並換上新圖示（月曆裡用線串起的人像）；「設定」分頁新增「行事曆設定」入口，行事曆上的按鈕改為「⚙ 設定」；行事曆設定新增「新增行程預設放在哪本行事曆」與「預設提醒」',
@@ -3512,6 +3513,40 @@ function ceFill(m) {
 }
 $('ceCam').onchange = e => { ceScan(e.target.files); e.target.value = ''; };
 $('cePick').onchange = e => { ceScan(e.target.files); e.target.value = ''; };
+
+/* ================= 介面顏色 ================= */
+const THEMES = [
+  ['深海藍（預設）', '#173f5f', '#d6782e'], ['青綠（配圖示）', '#2f6f6a', '#c8a27c'], ['莫蘭迪灰綠', '#5f7470', '#b5838d'],
+  ['霧藍', '#4a6378', '#c8a27c'], ['酒紅', '#7a3b45', '#c8a27c'], ['石墨', '#3a3f44', '#d6782e'], ['紫灰', '#5e5473', '#a3b18a']
+];
+let uiTheme = {}; try { uiTheme = JSON.parse(localStorage.getItem('uiTheme') || '{}'); } catch (e) {}
+function applyTheme() {
+  const r = document.documentElement, t = uiTheme;
+  r.classList.remove('dark', 'light'); if (t.mode === 'dark' || t.mode === 'light') r.classList.add(t.mode);
+  const dk = t.mode === 'dark' || (t.mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  if (t.brand) r.style.setProperty('--brand', dk ? `color-mix(in srgb, ${t.brand} 70%, #fff)` : t.brand); else r.style.removeProperty('--brand');
+  if (t.acc) r.style.setProperty('--acc', t.acc); else r.style.removeProperty('--acc');
+  document.querySelector('meta[name=theme-color]').content = t.brand || '#173f5f';
+  try { localStorage.setItem('uiTheme', JSON.stringify(t)); } catch (e) {}
+  drawThemeUi();
+}
+function drawThemeUi() {
+  const box = $('themeSw'); if (!box) return; box.textContent = '';
+  const curB = uiTheme.brand || '#173f5f', curA = uiTheme.acc || '#d6782e';
+  for (const [name, b, a] of THEMES) {
+    const x = el('button', { type: 'button', className: 'swatch' }, el('i', { style: `--a:${b};--b:${a}` }), name);
+    x.setAttribute('aria-pressed', b === curB && a === curA);
+    x.onclick = () => { uiTheme.brand = b === '#173f5f' && a === '#d6782e' ? '' : b; uiTheme.acc = b === '#173f5f' && a === '#d6782e' ? '' : a; applyTheme(); };
+    box.append(x);
+  }
+  $('themeBrand').value = curB; $('themeAcc').value = curA;
+  for (const r of document.querySelectorAll('input[name=themeMode]')) r.checked = r.value === (uiTheme.mode || 'auto');
+}
+$('themeBrand').oninput = () => { uiTheme.brand = $('themeBrand').value; applyTheme(); };
+$('themeAcc').oninput = () => { uiTheme.acc = $('themeAcc').value; applyTheme(); };
+for (const r of document.querySelectorAll('input[name=themeMode]')) r.onchange = () => { uiTheme.mode = r.value === 'auto' ? '' : r.value; applyTheme(); };
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (!uiTheme.mode) applyTheme(); });
+applyTheme();
 
 /* ================= 開始 ================= */
 async function boot() {

@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#173f5f">
+<script>
+// 介面顏色：在畫面畫出來前先套用，避免閃一下預設色
+try { const t = JSON.parse(localStorage.getItem('uiTheme') || '{}'), r = document.documentElement;
+  if (t.mode === 'dark' || t.mode === 'light') r.classList.add(t.mode);
+  const dk = t.mode === 'dark' || (t.mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  if (t.brand) r.style.setProperty('--brand', dk ? 'color-mix(in srgb,' + t.brand + ' 70%, #fff)' : t.brand);
+  if (t.acc) r.style.setProperty('--acc', t.acc);
+  if (t.brand) document.querySelector('meta[name=theme-color]').content = t.brand; } catch (e) {}
+</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="人脈曆">
@@ -12,7 +21,15 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
 :root{--bg:#f6f4ee;--ink:#1d2a33;--mute:#5d6b75;--brand:#173f5f;--acc:#d6782e;--card:#fff;--line:#e2ded3;--ok:#2e7d4f;--bad:#b3261e;--nav:64px}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1a22;--ink:#e9eef1;--mute:#9aa9b3;--brand:#2b6a96;--card:#16242e;--line:#26363f}}
+@media(prefers-color-scheme:dark){:root:not(.light){--bg:#0f1a22;--ink:#e9eef1;--mute:#9aa9b3;--brand:#2b6a96;--card:#16242e;--line:#26363f}}
+:root.dark{--bg:#0f1a22;--ink:#e9eef1;--mute:#9aa9b3;--brand:#2b6a96;--card:#16242e;--line:#26363f;color-scheme:dark}
+:root.light{color-scheme:light}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.swatch{min-height:44px;padding:0 12px 0 8px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:500;font-size:14px;gap:8px}
+.swatch i{width:24px;height:24px;border-radius:50%;display:inline-block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1);background:linear-gradient(135deg,var(--a) 50%,var(--b) 50%)}
+.swatch[aria-pressed=true]{border:2px solid var(--ink);font-weight:700}
+.colorrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+.colorrow input[type=color]{width:100%;height:44px;padding:2px;border-radius:10px}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;min-height:100vh}
@@ -605,6 +622,21 @@ body{overflow-x:hidden}
   <!-- 設定 -->
   <section class="hide" id="v-settings">
     <div class="card">
+      <h2>介面顏色</h2>
+      <p class="mute" style="margin:0">主色用在標題列、按鈕；強調色用在會面標示。只套用在這台手機。</p>
+      <div class="swatches" id="themeSw"></div>
+      <div class="colorrow">
+        <label class="f" style="margin:0">自訂主色<input type="color" id="themeBrand"></label>
+        <label class="f" style="margin:0">自訂強調色<input type="color" id="themeAcc"></label>
+      </div>
+      <div class="f">外觀</div>
+      <div class="row" style="margin-top:4px">
+        <label class="chk" style="margin:0"><input type="radio" name="themeMode" value="auto"> 跟隨系統</label>
+        <label class="chk" style="margin:0"><input type="radio" name="themeMode" value="light"> 淺色</label>
+        <label class="chk" style="margin:0"><input type="radio" name="themeMode" value="dark"> 深色</label>
+      </div>
+    </div>
+    <div class="card">
       <h2>行事曆</h2>
       <p class="mute" style="margin:0">檢視方式、一週起始日、假日與生日、預設行事曆與提醒、各行事曆的標籤。</p>
       <div class="row"><button class="small" type="button" id="btnCalSet">行事曆設定</button></div>
@@ -673,7 +705,7 @@ body{overflow-x:hidden}
   <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
   <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
 </div>
-<script src="config.js?v=2.15.1"></script>
-<script src="app.js?v=2.15.1"></script>
+<script src="config.js?v=2.16.0"></script>
+<script src="app.js?v=2.16.0"></script>
 </body>
 </html>
