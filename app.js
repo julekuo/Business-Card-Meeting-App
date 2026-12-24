@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.17.0';
+const APP_VERSION = '2.18.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-24';
 const CHANGES = [
+  'v2.18.0（2026-12-24）：桌機／寬螢幕版面：選單移到左側；螢幕夠寬時右邊多一個側欄，可切換「行程」（預設，顯示選取那天的行程）、「名片」（找人、看名片與會面紀錄）、「會面」（最近的會面）；點月曆上的會面行程，側欄直接顯示參加者的名片。手機版不變',
   'v2.17.0（2026-12-24）：行事曆設定新增「搬移行程」，可把 Google 主日曆的行程整批搬到「正工程司」等行事曆（事件 ID 不變，會面連結、提醒、重複設定都保留）；新增「會面紀錄同步的行程放在」設定，預設「正工程司」，並自動套「會面」標籤顏色；會面表單選既有行程時，會查所有行事曆',
   'v2.16.0（2026-12-24）：設定頁新增「介面顏色」：7 組配色可選（含配合新圖示的青綠），也能自訂主色與強調色；外觀可選跟隨系統、淺色或深色',
   'v2.15.1（2026-12-24）：換上新的 App 圖示（立體月曆、名片與會面圖示）',
@@ -277,6 +278,7 @@ function show(v) {
   if (updReady) setTimeout(applyUpdate, 0);
   for (const x of VIEWS) $('v-' + x).classList.toggle('hide', x !== v);
   $('nav').classList.toggle('hide', !(TABS.includes(v) || v === 'person' || v === 'group'));
+  $('side').classList.toggle('hide', !(TABS.includes(v) || v === 'person' || v === 'group' || v === 'review' || v === 'docs'));
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.tab === v);
   $('btnBackTop').classList.toggle('hide', !['review', 'person', 'group', 'docs'].includes(v));
   $('title').textContent = { review: '確認名片', person: '人物', group: '單位／事項', docs: '確認文件辨識', meet: '會面紀錄', cal: '行事曆', search: '查詢', settings: '設定' }[v] || '名片';
@@ -322,6 +324,7 @@ function renderAll() {
   if (view === 'group' && curGroup && !gEditing) openGroup(curGroup, true);
   if (view === 'settings') refreshLocal();
   if (view === 'cal') renderCal();
+  drawSide();
 }
 
 let starting = null;
@@ -3039,7 +3042,7 @@ const dayList = (d, items) => items.filter(x => x.sd <= d && x.ed >= d).sort((p,
 const itemTitle = x => x.k === 'bd' ? x.names.join('、') + ' 生日' : x.ev ? x.ev.summary.replace(/^會面：/, '') : (x.row[3] || partNames(x.row[0]).join('、') || '會面');
 const itemColor = x => x.k === 'hol' ? '#d50000' : x.k === 'bd' ? '#e67c73' : x.ev ? colorOf(x.ev) : 'var(--acc)';
 const isSpan = x => x.k === 'hol' || x.k === 'bd' || x.ev?.allDay || x.sd !== x.ed;
-function openItem(x) { if (x.k === 'bd') return; calCur = { ev: x.ev, rowId: x.row?.[0] || '' }; calMode = 'detail'; renderCal(); scrollTo(0, 0); }
+function openItem(x) { if (x.k === 'bd') return; sideShowParts(x.row); calCur = { ev: x.ev, rowId: x.row?.[0] || '' }; calMode = 'detail'; renderCal(); scrollTo(0, 0); }
 
 /* ---------- 畫面 ---------- */
 function calBackBtn() { if (view === 'cal') $('btnBackTop').classList.toggle('hide', calMode === 'month'); }
@@ -3154,6 +3157,7 @@ function drawDay(items) {
   const its = dayList(d, items);
   if (!its.length) box.append(el('p', { className: 'mute', textContent: calData.size || !token ? '這天沒有行程。' : '讀取中…' }));
   for (const x of its) box.append(itemRow(x, d));
+  drawSide('day');
 }
 function drawWeek() {
   const [a, b] = weekOf(calSel), td = today();
@@ -3619,6 +3623,77 @@ $('themeAcc').oninput = () => { uiTheme.acc = $('themeAcc').value; applyTheme();
 for (const r of document.querySelectorAll('input[name=themeMode]')) r.onchange = () => { uiTheme.mode = r.value === 'auto' ? '' : r.value; applyTheme(); };
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (!uiTheme.mode) applyTheme(); });
 applyTheme();
+
+/* ================= 桌機側欄（寬螢幕三欄：選單｜主畫面｜側欄） ================= */
+const wideQ = matchMedia('(min-width: 1200px)');
+let sideTab = (() => { try { return localStorage.getItem('sideTab') || 'day'; } catch (e) { return 'day'; } })(), sideKey = null, sideQ = '', sideLoading = '';
+function setSideTab(t, keep) { sideTab = t; if (!keep) { try { localStorage.setItem('sideTab', t); } catch (e) {} } drawSide(); }
+for (const b of document.querySelectorAll('#side [data-st]')) b.onclick = () => { if (b.dataset.st === 'ppl') sideKey = null; setSideTab(b.dataset.st); };
+wideQ.addEventListener('change', () => drawSide());
+function drawSide(only) {
+  if (!wideQ.matches || !ready || (only && only !== sideTab)) return;
+  for (const b of document.querySelectorAll('#side [data-st]')) b.setAttribute('aria-pressed', b.dataset.st === sideTab);
+  const box = $('sideBody'); box.textContent = '';
+  if (sideTab === 'ppl') sidePpl(box); else if (sideTab === 'meet') sideMeets(box); else sideDay(box);
+}
+function goCal(fn) { if (view !== 'cal') show('cal'); fn(); }
+function sideDay(box) {
+  const d = calSel, dt = new Date(d + 'T12:00:00');
+  const nav = el('div', { className: 'sideNav' });
+  const btn = (t, f, cls) => { const b = el('button', { type: 'button', className: cls || 'ghost', textContent: t }); b.onclick = f; return b; };
+  const go = n => { calSel = n ? addDays(calSel, n) : today(); const x = new Date(calSel + 'T12:00:00'); if (view === 'cal' && calMode === 'month' && monthKey(x) !== monthKey(calMonth)) { calMonth = new Date(x.getFullYear(), x.getMonth(), 1); renderCal(); } else if (view === 'cal' && calMode === 'month') drawCal(); drawSide(); };
+  nav.append(btn('‹', () => go(-1)), el('b', { textContent: `${dt.getMonth() + 1} 月 ${dt.getDate()} 日（${WD[dt.getDay()]}）` }), btn('›', () => go(1)), btn('今天', () => go(0)));
+  box.append(nav);
+  const mk = monthKey(dt);
+  if (!calData.has(mk) && token && hasCal() && sideLoading !== mk) { sideLoading = mk; loadMonth(new Date(dt.getFullYear(), dt.getMonth(), 1)).catch(() => {}).finally(() => { sideLoading = ''; drawSide('day'); }); }
+  const its = dayList(d, itemsIn(d, d));
+  if (!its.length) box.append(el('p', { className: 'mute', textContent: sideLoading === mk ? '讀取中…' : '這天沒有行程。' }));
+  for (const x of its) { const r = itemRow(x, d); r.onclick = () => goCal(() => openItem(x)); r.onkeydown = ev => { if (ev.key === 'Enter') r.onclick(); }; box.append(r); }
+  box.append(btn('＋ 新增這天的行程', () => goCal(() => openEvEdit(null)), 'sideAdd'));
+}
+function entLast(e) { return e.meets.reduce((a, m) => (m[1] > a ? m[1] : a), ''); }
+function sidePpl(box) {
+  if (sideKey && ents.has(sideKey)) { sidePerson(box, ents.get(sideKey)); return; }
+  const q = el('input', { type: 'search', placeholder: '找姓名、單位、電話', value: sideQ, className: 'sideQ' });
+  const list = el('div', {});
+  const fill = () => {
+    sideQ = q.value; const s = norm(sideQ), sd = digits(sideQ); list.textContent = '';
+    const out = [...ents.values()].filter(e => e.name && (!s || e.text.includes(s) || (sd.length >= 4 && e.phones.some(p => p.includes(sd)))))
+      .sort((a, b) => entLast(b).localeCompare(entLast(a)) || b.cards.length - a.cards.length || a.name.localeCompare(b.name, 'zh-Hant')).slice(0, 80);
+    if (!out.length) list.append(el('p', { className: 'mute', textContent: '找不到符合的人。' }));
+    for (const e of out) { const it = el('div', { className: 'item', role: 'button', tabIndex: 0 }, el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: e.org })), el('span', { className: 'when', textContent: entLast(e).slice(0, 10) })); it.onclick = () => { sideKey = e.key; drawSide(); }; list.append(it); }
+  };
+  q.oninput = fill; box.append(q, list); fill();
+}
+function sidePerson(box, e) {
+  const back = el('button', { type: 'button', className: 'ghost', textContent: '‹ 名單' }); back.onclick = () => { sideKey = null; drawSide(); };
+  const open = el('button', { type: 'button', textContent: '開啟人物頁' }); open.onclick = () => openPerson(e.key, TABS.includes(view) ? view : 'search');
+  box.append(el('div', { className: 'sideNav' }, back, open), el('h3', { className: 'sideName', textContent: e.name }), e.org ? el('div', { className: 'mute', textContent: e.org }) : '');
+  const c = [...e.cards].sort((a, b) => String(b[12] || '').localeCompare(String(a[12] || '')))[0];
+  const phones = [...new Set([...(e.contact?.phoneNumbers || []).map(p => p.value), ...(c ? String(c[6] || '').split('\n') : [])].map(s => String(s).trim()).filter(Boolean))];
+  const mails = [...new Set([...(e.contact?.emailAddresses || []).map(p => p.value), ...(c ? String(c[7] || '').split('\n') : [])].map(s => String(s).trim()).filter(Boolean))];
+  for (const p of phones) box.append(el('div', {}, el('a', { href: 'tel:' + p.replace(/[^\d+#,]/g, ''), textContent: '☎ ' + p })));
+  for (const m of mails) box.append(el('div', {}, el('a', { href: 'mailto:' + m, textContent: '✉ ' + m })));
+  if (c && c[10]) { const img = el('img', { className: 'sideCard', alt: '名片' }); thumb(c[10], img); img.onclick = () => viewFile(c[10], '名片'); box.append(img); }
+  const ms = [...e.meets].sort((a, b) => String(b[1]).localeCompare(String(a[1])));
+  const now = today(), next = ms.filter(m => String(m[1]).slice(0, 10) >= now).reverse()[0];
+  if (next) box.append(el('div', { className: 'f', textContent: '下一次見面' }), meetEl(next));
+  const past = ms.filter(m => m !== next).slice(0, 5);
+  box.append(el('div', { className: 'f', textContent: past.length ? `會面紀錄（共 ${ms.length} 次，顯示最近 ${past.length} 次）` : '還沒有會面紀錄' }));
+  for (const m of past) box.append(meetEl(m));
+}
+function sideMeets(box) {
+  const rows = [...D.meets].sort((a, b) => String(b[1]).localeCompare(String(a[1]))).slice(0, 30);
+  box.append(el('div', { className: 'f', textContent: '最近的會面紀錄' }));
+  if (!rows.length) box.append(el('p', { className: 'mute', textContent: '還沒有會面紀錄。' }));
+  for (const m of rows) box.append(meetEl(m));
+}
+// 點月曆上的會面行程時，側欄改顯示參加者（第一位）的名片與會面紀錄
+function sideShowParts(row) {
+  if (!wideQ.matches || !row) return;
+  const pid = D.parts.find(p => p[0] === row[0])?.[1], k = pid && pidKey.get(pid);
+  if (k && ents.has(k)) { sideKey = k; setSideTab('ppl', true); }
+}
 
 /* ================= 開始 ================= */
 async function boot() {

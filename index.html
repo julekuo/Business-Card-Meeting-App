@@ -253,6 +253,34 @@ section.inL{animation:tabInL .24s cubic-bezier(.2,.8,.2,1)}
 section.inR{animation:tabInR .24s cubic-bezier(.2,.8,.2,1)}
 @media (prefers-reduced-motion:reduce){section.inL,section.inR{animation:none}}
 body{overflow-x:hidden}
+#side{display:none}
+@media(min-width:900px){
+  :root{--rail:92px}
+  body{padding-left:var(--rail)}
+  nav{top:0;right:auto;width:var(--rail);grid-template-columns:1fr;grid-auto-rows:min-content;align-content:start;border-top:0;border-right:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 64px) 0 0}
+  nav button{min-height:72px}
+  main{max-width:960px;padding:18px 24px 40px}
+  .status{bottom:24px}
+  .fab{bottom:28px;right:28px}
+}
+@media(min-width:1200px){
+  :root{--side:380px}
+  body{padding-right:var(--side)}
+  #side{display:block;position:fixed;top:0;right:0;bottom:0;width:var(--side);overflow-y:auto;background:var(--card);border-left:1px solid var(--line);padding:12px 14px 24px;box-sizing:border-box;z-index:4}
+  #side.hide{display:none}
+  .sideTabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--bg);border-radius:12px;padding:4px;margin-bottom:12px;position:sticky;top:0;z-index:1}
+  .sideTabs button{min-height:36px;background:transparent;color:var(--mute);font-weight:500}
+  .sideTabs button[aria-pressed=true]{background:var(--brand);color:#fff}
+  .sideNav{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .sideNav b{flex:1;text-align:center}
+  .sideNav button{min-height:34px;padding:0 10px}
+  .sideQ{width:100%;margin-bottom:8px;box-sizing:border-box}
+  .sideName{margin:4px 0 2px;font-size:20px}
+  .sideCard{width:100%;border-radius:10px;margin:10px 0;cursor:zoom-in;border:1px solid var(--line)}
+  .sideAdd{width:100%;margin-top:10px}
+  #calDayCard{display:none!important}
+  .fab{right:calc(var(--side) + 28px)}
+}
 </style>
 </head>
 <body>
@@ -693,6 +721,10 @@ body{overflow-x:hidden}
     </div>
   </section>
 </main>
+<aside id="side" class="hide" aria-label="側欄">
+  <div class="sideTabs"><button type="button" data-st="day">行程</button><button type="button" data-st="ppl">名片</button><button type="button" data-st="meet">會面</button></div>
+  <div id="sideBody"></div>
+</aside>
 <nav id="nav" class="hide">
   <button type="button" data-tab="cards"><b>▭</b>名片</button>
   <button type="button" data-tab="meet"><b>✎</b>會面</button>
