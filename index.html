@@ -384,6 +384,7 @@ body{overflow-x:hidden}
     <div id="calNoPerm" class="card hide"><h2>需要 Google 日曆權限</h2><p class="mute" style="margin:0">登出後重新登入，並勾選允許「Google 日曆」，就能在這裡看到行程。</p></div>
     <div id="calBooksAsk" class="card hide"><h2>啟用「正工程司」「私人」行事曆</h2><p class="mute" style="margin:0">App 會在您的 Google 帳號各建一本日曆，手機內建行事曆也看得到。請重新登入一次，並允許「建立並管理 App 建立的日曆」（只能管理這幾本，碰不到其他日曆）。</p><div class="row"><button type="button" class="small" id="calBooksBtn">重新登入並啟用</button></div></div>
     <div id="calMain">
+      <div class="card hide note" id="calTodo"></div>
       <div class="card" id="calCard">
         <div class="calbar">
           <button type="button" class="ghost small" id="calPrev" aria-label="上一頁">‹</button>
@@ -423,6 +424,11 @@ body{overflow-x:hidden}
       <label class="f">行事曆<select id="ceBook"></select></label>
       <div class="f">標籤</div>
       <div class="lchips" id="ceLabels"></div>
+      <div class="f">會面對象（選填；有對象會同時建立「預定會面」，會後提醒您補紀錄）</div>
+      <div class="tags" id="ceParts" style="margin-top:6px"></div>
+      <input type="search" id="ceWho" placeholder="輸入姓名或單位搜尋聯絡人" autocomplete="off">
+      <div class="sugg hide" id="ceSugg"></div>
+      <div class="lchips" id="ceNewPpl"></div>
       <label class="chk"><input type="checkbox" id="ceAllDay"> 全天</label>
       <div class="two">
         <label class="f">開始日期<input type="date" id="ceSD"></label>
@@ -667,7 +673,7 @@ body{overflow-x:hidden}
   <div class="vbar"><span id="vName"></span><a id="vDrive" target="_blank" rel="noopener">雲端硬碟</a><button type="button" id="vClose" class="small">關閉</button></div>
   <div class="vbody"><img id="vImg" class="hide" alt=""><p id="vMsg"></p></div>
 </div>
-<script src="config.js?v=2.14.0"></script>
-<script src="app.js?v=2.14.0"></script>
+<script src="config.js?v=2.15.0"></script>
+<script src="app.js?v=2.15.0"></script>
 </body>
 </html>

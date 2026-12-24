@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.14.0';
+const APP_VERSION = '2.15.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-24';
 const CHANGES = [
+  'v2.15.0（2026-12-24）：新增行程可加「會面對象」（從聯絡人挑選，或拍照辨識到的出席者）；有對象的行程會同時建立「預定會面」，行事曆上標「預定會面」，打開可看每位對象上次見面的重點（會前準備）；會面結束後，行事曆最上方列出「待補會面紀錄」，可直接寫紀錄或略過；刪除行程時，沒寫內容的預定會面一起刪除',
   'v2.14.0（2026-12-24）：App 改名為「人脈曆」並換上新圖示（月曆裡用線串起的人像）；「設定」分頁新增「行事曆設定」入口，行事曆上的按鈕改為「⚙ 設定」；行事曆設定新增「新增行程預設放在哪本行事曆」與「預設提醒」',
   'v2.13.0（2026-12-24）：主分頁左右滑動改為整個畫面都能滑（含空白處、標題列、底部分頁列），並加上跟手與滑入動畫；只有月曆格子、星期列表（換月／換週）與輸入欄位不算。新增行程可拍照或匯入圖片／PDF（開會通知單、公文、邀請函）自動填入標題、日期時間、地點與出席對象',
   'v2.12.0（2026-12-24）：行事曆改版：「正工程司」「私人」身份行事曆（在您的 Google 帳號各建一本日曆，可勾選同時顯示；需重新登入一次並允許）；每本行事曆有自己的標籤名稱與顏色；月曆跨日行程顯示成色帶、格子加大；新增「星期」檢視（每天一列）；行事曆設定頁（預設檢視、一週起始日、國定假日、聯絡人生日、標籤管理）；新增行程可選行事曆與標籤；主分頁可左右滑動切換',
@@ -2972,6 +2973,10 @@ function evsFor(a, b) {
 // 會面 ↔ 行程
 function meetIndex() { const m = new Map(); for (const r of D.meets) if (r[6]) m.set(String(r[6]).replace(/^ext:/, ''), r); return m; }
 const meetDate = r => String(r[1] || '').split(' ')[0];
+// 預定會面：還沒寫內容、也還沒結束的會面；已結束卻沒寫內容的列入「待補紀錄」
+const meetEmpty = r => !String(r[4] || '').trim() && !String(r[5] || '').trim();
+const meetEnd = r => { const [d, t] = String(r[1] || '').split(' '); const a = new Date(`${d}T${t || '09:00'}:00`); return new Date(a.getTime() + (+r[7] || 60) * 60000); };
+const isPlanned = r => meetEmpty(r) && meetEnd(r) > new Date();
 // 生日：Google 聯絡人的生日、人物頁自填的生日
 function bdayMap() {
   const m = new Map(); if (!calSet.bday) return m;
@@ -3015,7 +3020,7 @@ async function renderCal(force) {
   if (calMode === 'set') { renderCalSet(); return; }
   if (calMode !== 'month') return;
   ensureBooks().then(made => { if (made && view === 'cal') renderCal(true); });
-  drawCal();
+  drawTodo(); drawCal();
   if (!perm) return;
   if (calLoading) { calAgain = calAgain || force || true; return; }
   calLoading = true; calAgain = false;
@@ -3099,7 +3104,7 @@ function itemRow(x, d) {
   const e = x.ev, r = x.row;
   const when = x.k === 'hol' ? '節日' : x.k === 'bd' ? '生日' : e ? (e.allDay ? '全天' : e.sd < d ? '續' : e.st) : (String(r[1]).split(' ')[1] || '');
   const sub = [];
-  if (r) { const ns = partNames(r[0]); sub.push(el('span', { className: 'mtag', textContent: '會面' }), ns.join('、')); }
+  if (r) { const ns = partNames(r[0]); sub.push(el('span', { className: 'mtag', textContent: isPlanned(r) ? '預定會面' : '會面' }), ns.join('、')); }
   const place = e && x.k === 'ev' ? e.location : r?.[2];
   if (place) sub.push((sub.length ? '・' : '') + place);
   if (e && x.k === 'ev') { const lb = labelOf(e); if (lb) sub.push((sub.length ? '・' : '') + lb); }
@@ -3153,7 +3158,7 @@ function renderEvDetail() {
   box.append(head);
   if (e?.desc && !appMade) box.append(el('div', { className: 'pre', style: 'margin-top:10px', textContent: e.desc }));
   if (e?.cal === 'hol') { box.append(el('p', { className: 'mute', textContent: '國定假日與紀念日（Google 日曆）' })); return; }
-  const sec = el('div', { className: 'evsec' }, el('h3', { textContent: '會面紀錄' }));
+  const sec = el('div', { className: 'evsec' }, el('h3', { textContent: r && isPlanned(r) ? '預定會面' : '會面紀錄' }));
   if (r) {
     const keys = [...new Set(D.parts.filter(p => p[0] === r[0]).map(p => pidKey.get(p[1])).filter(Boolean))];
     if (keys.length) {
@@ -3165,7 +3170,7 @@ function renderEvDetail() {
     if (r[5]) sec.append(el('div', { className: 'f', textContent: '重點摘要' }), el('div', { className: 'pre', textContent: r[5] }));
     else if (r[4]) sec.append(el('div', { className: 'f', textContent: '談話內容' }), el('div', { className: 'pre snip', textContent: r[4] }));
     else sec.append(el('p', { className: 'mute', style: 'margin:6px 0 0', textContent: '還沒有寫內容。' }));
-    const ob = el('button', { type: 'button', className: 'small', textContent: '開啟會面紀錄' }); ob.onclick = () => editMeeting(r);
+    const ob = el('button', { type: 'button', className: 'small', textContent: isPlanned(r) ? '開啟會面（會後補寫）' : meetEmpty(r) ? '補寫會面紀錄' : '開啟會面紀錄' }); ob.onclick = () => editMeeting(r);
     sec.append(el('div', { className: 'row' }, ob));
     const prevs = [];
     for (const k of keys.slice(0, 3)) {
@@ -3173,7 +3178,7 @@ function renderEvDetail() {
       const p = en.meets.filter(m => m[0] !== r[0] && String(m[1]) < String(r[1])).sort((a, b) => String(b[1]).localeCompare(String(a[1])))[0];
       if (p) prevs.push(el('div', { className: 'prev' }, el('b', { textContent: `${en.name}：上次見面 ${meetDate(p)}${p[3] ? '・' + p[3] : ''}` }), el('span', { className: 'snip', textContent: p[5] || p[4] || '（沒有內容）' })));
     }
-    if (prevs.length) sec.append(el('div', { className: 'f', textContent: '上次見面' }), ...prevs);
+    if (prevs.length) sec.append(el('div', { className: 'f', textContent: isPlanned(r) ? '會前準備：上次見面' : '上次見面' }), ...prevs);
   } else {
     sec.append(el('p', { className: 'mute', style: 'margin:0', textContent: '這個行程還沒有會面紀錄。' }));
     const wb = el('button', { type: 'button', className: 'small', textContent: '寫會面紀錄' }); wb.onclick = () => meetFromEv(e, wb);
@@ -3205,7 +3210,52 @@ async function meetFromEv(e, btn) {
   renderDraft(); show('meet');
   status('已帶入行程，選好對象、寫完內容後存檔', 2500);
 }
+// 會後提醒：14 天內已結束、有對象但還沒寫內容的會面
+let todoSkip = []; try { todoSkip = JSON.parse(localStorage.getItem('todoSkip') || '[]'); } catch (e) {}
+function drawTodo() {
+  const box = $('calTodo'), now = new Date(), lim = addDays(today(), -14);
+  const rows = D.meets.filter(r => meetEmpty(r) && meetEnd(r) <= now && meetDate(r) >= lim && !todoSkip.includes(r[0]) && D.parts.some(p => p[0] === r[0]))
+    .sort((a, b) => String(b[1]).localeCompare(String(a[1])));
+  box.textContent = ''; box.classList.toggle('hide', !rows.length);
+  if (!rows.length) return;
+  box.append(el('h2', { textContent: `待補會面紀錄（${rows.length}）`, style: 'margin:0 0 4px' }));
+  for (const r of rows.slice(0, 5)) {
+    const w = el('button', { type: 'button', className: 'small', textContent: '寫紀錄' }); w.onclick = () => editMeeting(r);
+    const k = el('button', { type: 'button', className: 'link', textContent: '不用寫' });
+    k.onclick = () => { todoSkip = [...todoSkip, r[0]].slice(-200); try { localStorage.setItem('todoSkip', JSON.stringify(todoSkip)); } catch (e) {} drawTodo(); };
+    box.append(el('div', { className: 'item ci', style: 'cursor:default' }, el('div', {}, el('b', { textContent: r[3] || partNames(r[0]).join('、') || '會面' }), el('div', { className: 'mute', textContent: `${String(r[1]).replace(/^\d{4}-/, '').replace('-', '/')}・${partNames(r[0]).join('、')}` })), w, k));
+  }
+  if (rows.length > 5) box.append(el('p', { className: 'mute', style: 'margin:4px 0 0', textContent: `還有 ${rows.length - 5} 筆，寫完前面的就會出現。` }));
+}
 /* ---------- 新增、編輯行程 ---------- */
+// 會面對象：從聯絡人挑選，或把辨識到的新名字建成只在 App 的人物
+let ceParts = [], ceNew = [];
+function renderCeParts() {
+  const box = $('ceParts'); box.textContent = '';
+  for (const p of ceParts) { const x = el('button', { type: 'button', textContent: '✕', ariaLabel: '移除' + p.name }); x.onclick = () => { ceParts = ceParts.filter(q => q.key !== p.key); renderCeParts(); }; box.append(el('span', { className: 'chip' }, p.name, x)); }
+  const nb = $('ceNewPpl'); nb.textContent = '';
+  for (const n of ceNew) {
+    const b = el('button', { type: 'button', className: 'lchip', textContent: `＋ ${n.name}${n.title || n.org ? '（' + [n.org, n.title].filter(Boolean).join(' ') + '）' : ''}・新人物` });
+    b.onclick = () => { const key = newAppPerson(n.name, n.org || '', n.title || '', '由行程辨識建立'); const e = ents.get(key); ceParts.push({ key, name: n.name, contact: '', pid: e?.pids?.[0] || key.slice(2) }); ceNew = ceNew.filter(x => x !== n); renderCeParts(); };
+    nb.append(b);
+  }
+}
+function cePart(e) { if (e && !ceParts.some(p => p.key === e.key)) ceParts.push({ key: e.key, name: e.name, contact: e.contact?.resourceName || '', pid: e.pids[0] || '' }); $('ceWho').value = ''; $('ceSugg').classList.add('hide'); renderCeParts(); }
+$('ceWho').addEventListener('input', () => suggest($('ceWho'), $('ceSugg'), ceParts.map(p => p.key), cePart));
+// 存檔後：有對象就建立或更新「預定會面」（連結這個行程，App 不修改行程本身）
+async function syncPlannedMeet(ev, cal, e0) {
+  const r = e0 ? meetIndex().get(e0.id) : null;
+  if (!ceParts.length && !r) return;
+  if (r && !ceParts.length) { if (meetEmpty(r) && !D.parts.some(p => p[0] === r[0])) return; }
+  const m = r ? meetFromRow(r) : { date: ev.sd, time: '09:00', dur: '60', place: '', topic: '', content: '', summary: '', parts: [], orgs: [], cal: false };
+  if (!r || meetEmpty(r)) {
+    const mins = ev.allDay ? 60 : Math.max(15, Math.round((new Date(`${ev.ed}T${ev.et}:00`) - new Date(`${ev.sd}T${ev.st}:00`)) / 60000));
+    Object.assign(m, { date: ev.sd, time: ev.allDay ? '09:00' : ev.st, place: ev.location || m.place, topic: ev.summary.replace(/^會面：/, ''), dur: String(DUR_OPTS.reduce((a, b) => Math.abs(b - mins) < Math.abs(a - mins) ? b : a, 60)) });
+  }
+  m.parts = ceParts.slice(); m.ev = ev.id; m.cal = false;
+  await queueMeeting(m, [], { edit: !!r, mid: r?.[0] || '' });
+}
+
 let ceColor = '';
 function ceLabels() {
   const cal = $('ceBook').value, b = bookOf(cal), box = $('ceLabels'); box.textContent = '';
@@ -3239,6 +3289,7 @@ function openEvEdit(e) {
   $('ceRepeat').value = ''; $('ceUntil').value = '';
   $('ceRepeat').disabled = !!e?.rec; $('ceRecNote').classList.toggle('hide', !e?.rec);
   $('ceErr').textContent = ''; $('ceScanSt').textContent = ''; $('ceScanPick').textContent = '';
+  { const r = e ? meetIndex().get(e.id) : null; ceParts = r ? meetFromRow(r).parts : []; ceNew = []; $('ceWho').value = ''; $('ceSugg').classList.add('hide'); renderCeParts(); }
   $('ceScanBox').classList.toggle('hide', !!e);
   ceLabels(); ceToggle();
   calMode = 'edit'; renderCal(); scrollTo(0, 0);
@@ -3277,6 +3328,7 @@ $('ceSave').onclick = async () => {
       if (cal !== e0.cal) res = await gfetch(CAL_API + encodeURIComponent(e0.cal) + '/events/' + encodeURIComponent(e0.id) + '/move?destination=' + encodeURIComponent(cal), { method: 'POST', json: {} });
     } else res = await gfetch(CAL_API + encodeURIComponent(cal) + '/events', { method: 'POST', json: body });
     calSet.last = cal; saveCalSet();
+    try { await syncPlannedMeet(normEv(res, cal), cal, e0); } catch (x) { status('行程已存，但預定會面沒建立：' + x.message, 3500); }
     calDrop(); evCache.clear();
     calSel = sd; calMonth = new Date(+sd.slice(0, 4), +sd.slice(5, 7) - 1, 1);
     await loadMonth(calMonth, true).catch(() => {});
@@ -3289,10 +3341,11 @@ $('ceSave').onclick = async () => {
 };
 async function delEv(e, btn, all) {
   const linked = meetIndex().get(e.id);
-  if (!confirmInline(btn, all ? '確定刪除整個系列？' : linked ? '確定刪除？（會面紀錄會保留）' : '確定刪除？')) return;
+  if (!confirmInline(btn, all ? '確定刪除整個系列？' : linked ? (meetEmpty(linked) ? '確定刪除？（預定會面一起刪除）' : '確定刪除？（會面紀錄會保留）') : '確定刪除？')) return;
   btn.disabled = true;
   try {
     await gfetch(CAL_API + encodeURIComponent(e.cal) + '/events/' + encodeURIComponent(all ? e.rec : e.id), { method: 'DELETE' });
+    if (linked && meetEmpty(linked) && isExt(linked[6])) await queueOps([{ s: '會面參與者', t: 'deleteWhere', val: linked[0] }, { s: '會面', t: 'deleteWhere', val: linked[0] }]);
     calDrop(); evCache.clear(); calCur = null; calMode = 'month';
     status('已刪除', 1500); renderCal(true);
   } catch (x) { status(x.status === 410 ? '這個行程已經刪除了' : '刪除失敗：' + x.message, 3000); if (x.status === 410) { calDrop(); calMode = 'month'; renderCal(true); } }
@@ -3445,6 +3498,8 @@ function ceFill(m) {
     $('ceST').value = hm(a); $('ceET').value = hm(b); if (b.getDate() !== 1 && $('ceSD').value) $('ceED').value = addDays($('ceSD').value, 1);
   } else if (m.date) $('ceAllDay').checked = true;
   if (m.place) $('cePlace').value = m.place;
+  for (const p of (m.people || []).filter(p => p.name)) { const k = matchPerson(p.name); if (k !== 'new') cePart(ents.get(k)); else if (!ceNew.some(x => x.name === p.name)) ceNew.push(p); }
+  renderCeParts();
   const ppl = (m.people || []).filter(p => p.name).map(p => [p.name, p.title, p.org].filter(Boolean).join(' '));
   const note = [m.summary, ppl.length ? '出席／對象：' + ppl.join('、') : ''].filter(Boolean).join('\n');
   if (note) $('ceNote').value = $('ceNote').value.trim() ? $('ceNote').value + '\n' + note : note;
