@@ -253,38 +253,143 @@ section.inL{animation:tabInL .24s cubic-bezier(.2,.8,.2,1)}
 section.inR{animation:tabInR .24s cubic-bezier(.2,.8,.2,1)}
 @media (prefers-reduced-motion:reduce){section.inL,section.inR{animation:none}}
 body{overflow-x:hidden}
-#side{display:none}
+/* 清單：標題黑、標籤莫蘭迪藍、重點摘要莫蘭迪深綠 */
+:root{--title:#111;--tagc:#4c6c87;--sumc:#3f5a49}
+@media(prefers-color-scheme:dark){:root:not(.light){--title:#f2f5f7;--tagc:#9fbad0;--sumc:#a9c4b0}}
+:root.dark{--title:#f2f5f7;--tagc:#9fbad0;--sumc:#a9c4b0}
+.ico{display:inline-flex;flex:none}
+.ico svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ico.sm svg{width:14px;height:14px}
+.ico.type{width:32px;height:32px;border-radius:9px;align-items:center;justify-content:center;color:var(--tagc);background:color-mix(in srgb,var(--tagc) 14%,transparent)}
+.ci .ico.type{width:26px;height:26px;border-radius:7px}
+.ci .ico.type svg{width:16px;height:16px}
+.list .item b,.ci b,.mi b{color:var(--title)}
+.mrow{border:0;border-bottom:1px solid var(--line);margin:0;padding:0}
+.mrow:last-child{border-bottom:0}
+.mrow>summary{padding:12px 0}
+.mi{display:flex;gap:10px;align-items:flex-start}
+.mi>div{flex:1}
+.mi b{display:block;line-height:1.45;margin-bottom:3px}
+.mrow>div{padding-left:42px!important;padding-bottom:14px!important}
+.meta{display:flex;gap:6px;align-items:flex-start;font-size:13px;line-height:1.5;color:var(--mute);margin-top:2px}
+.meta .ico{margin-top:3px}
+.htags{display:flex;flex-wrap:wrap;gap:4px 6px;margin-top:6px}
+.htag{font-size:13px;line-height:1.5;color:var(--tagc);font-weight:600}
+.htags .htag{background:color-mix(in srgb,var(--tagc) 12%,transparent);border-radius:6px;padding:1px 7px}
+.mtag{background:color-mix(in srgb,var(--tagc) 16%,transparent);color:var(--tagc)}
+.tag.blue{color:var(--tagc)}
+.f.flab{color:var(--tagc);font-weight:600}
+.f.fsum{color:var(--sumc);font-weight:700}
+.pre.sum{color:var(--sumc);border-left:3px solid color-mix(in srgb,var(--sumc) 45%,transparent);padding-left:10px;margin-top:4px}
+.cbar .tm{display:none}
+@keyframes mInL{from{transform:translateX(36px);opacity:.15}to{transform:none;opacity:1}}
+@keyframes mInR{from{transform:translateX(-36px);opacity:.15}to{transform:none;opacity:1}}
+.mInL{animation:mInL .24s cubic-bezier(.2,.8,.2,1)}
+.mInR{animation:mInR .24s cubic-bezier(.2,.8,.2,1)}
+#side,#btnSide,#calPanX,#calNew{display:none}
 @media(min-width:900px){
-  :root{--rail:92px}
-  body{padding-left:var(--rail)}
+  :root{--rail:92px;--side:380px}
+  body{padding-left:var(--rail);padding-right:0;transition:padding-right .26s cubic-bezier(.2,.8,.2,1)}
+  body.hasside,body.panel{padding-right:var(--side)}
   nav{top:0;right:auto;width:var(--rail);grid-template-columns:1fr;grid-auto-rows:min-content;align-content:start;border-top:0;border-right:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 64px) 0 0}
   nav button{min-height:72px}
+  nav button:hover{background:color-mix(in srgb,var(--brand) 7%,transparent)}
   main{max-width:960px;padding:18px 24px 40px}
   .status{bottom:24px}
-  .fab{bottom:28px;right:28px}
-}
-@media(min-width:1200px){
-  :root{--side:380px}
-  body{padding-right:var(--side)}
-  #side{display:block;position:fixed;top:0;right:0;bottom:0;width:var(--side);overflow-y:auto;background:var(--card);border-left:1px solid var(--line);padding:12px 14px 24px;box-sizing:border-box;z-index:4}
+  .fab{bottom:28px;right:28px;transition:right .26s cubic-bezier(.2,.8,.2,1)}
+  .hasside .fab{right:calc(var(--side) + 28px)}
+  .calfull .fab{display:none}
+  #btnSide{display:inline-flex}
+  #btnSide[aria-pressed=true]{background:rgba(255,255,255,.3)}
+  section.inL,section.inR{animation:none}
+  .list .item:hover,.ci:hover,.mrow>summary:hover{background:color-mix(in srgb,var(--brand) 5%,transparent)}
+  /* 右側欄 */
+  #side{display:flex;flex-direction:column;position:fixed;top:0;right:0;bottom:0;width:var(--side);background:var(--card);border-left:1px solid var(--line);z-index:6;transform:translateX(100%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility .26s}
+  .hasside #side{transform:none;visibility:visible}
   #side.hide{display:none}
-  .sideTabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--bg);border-radius:12px;padding:4px;margin-bottom:12px;position:sticky;top:0;z-index:1}
+  .sideTabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--bg);border-radius:12px;padding:4px;margin:12px 14px 8px;flex:none}
   .sideTabs button{min-height:36px;background:transparent;color:var(--mute);font-weight:500}
   .sideTabs button[aria-pressed=true]{background:var(--brand);color:#fff}
+  #sideBody{flex:1;min-height:0;overflow-y:auto;padding:4px 14px 24px}
   .sideNav{display:flex;align-items:center;gap:8px;margin-bottom:10px}
   .sideNav b{flex:1;text-align:center}
   .sideNav button{min-height:34px;padding:0 10px}
-  .sideQ{width:100%;margin-bottom:8px;box-sizing:border-box}
-  .sideName{margin:4px 0 2px;font-size:20px}
+  .sideQ{width:100%;margin-bottom:8px}
+  .sideName{margin:4px 0 2px;font-size:20px;color:var(--title)}
   .sideCard{width:100%;border-radius:10px;margin:10px 0;cursor:zoom-in;border:1px solid var(--line)}
-  .sideAdd{width:100%;margin-top:10px}
-  #calDayCard{display:none!important}
-  .fab{right:calc(var(--side) + 28px)}
+  .sideAdd{width:100%;margin-top:12px}
+  /* 行程面板：蓋在側欄上，從右邊滑入 */
+  .panel #calDetail,.panel #calEdit,.panel #calSetup{position:fixed;top:0;right:0;bottom:0;width:var(--side);margin:0;border:0;border-left:1px solid var(--line);border-radius:0;overflow-y:auto;z-index:8;padding:18px 18px 32px;box-shadow:-8px 0 24px rgba(0,0,0,.08)}
+  .panel #calDetail,.panel #calEdit,.panel #calSetup{padding-top:58px}
+  .panel #calPanX{display:inline-flex;position:fixed;top:10px;right:calc(var(--side) - 52px);width:38px;min-height:38px;padding:0;z-index:9;background:var(--bg);color:var(--ink);border-radius:50%}
+  .panin #calDetail,.panin #calEdit,.panin #calSetup,.panin #calPanX{animation:panIn .28s cubic-bezier(.2,.8,.2,1)}
+  @keyframes panIn{from{transform:translateX(100%)}to{transform:none}}
+  /* 全版月曆 */
+  body.calfull{height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column}
+  .calfull header{flex:none}
+  .calfull main{flex:1;min-height:0;width:100%;max-width:none;margin:0;padding:0}
+  .calfull #v-cal{height:100%;display:flex;flex-direction:column}
+  .calfull #calNoPerm,.calfull #calBooksAsk{margin:10px 14px;flex:none}
+  .calfull #calMain{flex:1;min-height:0;display:flex;flex-direction:column}
+  .calfull #calDayCard{display:none}
+  .calfull #calTodo{margin:8px 14px;padding:8px 14px;flex:none;max-height:42px;overflow:hidden}
+  .calfull #calTodo h2{font-size:14px;cursor:pointer}
+  .calfull #calTodo h2::after{content:' ▾'}
+  .calfull #calTodo.open{max-height:40vh;overflow:auto}
+  .calfull #calCard{flex:1;min-height:0;margin:0;border:0;border-radius:0;box-shadow:none;padding:0;display:flex;flex-direction:column}
+  .caltop{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px}
+  .caltop .calbar,.caltop .row{display:contents}
+  #calToday{order:1}#calPrev{order:2}#calNext{order:3}
+  .calbar #calTitle{order:4;flex:none;font-size:19px;min-width:7.5em;text-align:left;color:var(--title);margin:0 8px}
+  #calViewSw{order:5}#calBooks{order:6;margin:0 0 0 auto;padding:0}#calSetBtn{order:7}#calNew{order:8;display:inline-flex}
+  #calState{position:absolute;pointer-events:none;right:16px;bottom:4px}
+  #calState:empty{display:none}
+  .calfull #calCard{position:relative}
+  .calfull #calGrid:not(.hide){flex:1;min-height:0;margin:0;display:flex;flex-direction:column;overflow:hidden}
+  .calfull .cwd{flex:none;height:24px;padding:0;font-size:13px}
+  .calfull .cweek{flex:1 1 0;min-height:0;grid-template-rows:28px repeat(var(--ln,4),21px) minmax(0,1fr);overflow:hidden}
+  .calfull .cdc{border-radius:0;border-right:1px solid color-mix(in srgb,var(--line) 60%,transparent);transition:background .15s}
+  .calfull .cdc:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
+  .calfull .cbar{pointer-events:auto;cursor:pointer;height:21px;line-height:21px;font-size:12.5px;margin:0 3px;padding:0 6px;display:flex;gap:6px;transition:filter .15s}
+  .calfull .cbar:hover{filter:brightness(.93)}
+  .calfull .cbar .t{flex:1;overflow:hidden;text-overflow:ellipsis}
+  .calfull .cbar .tm{display:inline;flex:none;color:var(--mute);font-size:11.5px;font-weight:400}
+  .calfull .cbar:not(.solid){background:none;border-left:0;color:var(--title)}
+  .calfull .cbar:not(.solid)::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--c);align-self:center}
+  .calfull .cbar:not(.solid):hover{background:color-mix(in srgb,var(--c) 14%,transparent);filter:none}
+  .calfull .cbar.solid{text-align:left}
+  .calfull .cbar.cont{margin-left:0}.calfull .cbar.more{margin-right:0}
+  .calfull .cmore{pointer-events:auto;cursor:pointer;font-size:11.5px}
+  .calfull .cmore:hover{text-decoration:underline}
+  /* 時間軸週檢視 */
+  .tg:not(.hide){flex:1;min-height:0;display:flex;flex-direction:column}
+  .tghead,.tgall,.tgbody{display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr))}
+  .tghead,.tgall{flex:none;padding-right:var(--sbw,0px);border-bottom:1px solid var(--line)}
+  .tgd{background:none;color:var(--title);flex-direction:column;gap:0;min-height:54px;padding:2px;border-radius:8px;font-weight:500}
+  .tgd span{font-size:12px;color:var(--mute)}
+  .tgd b{font-size:18px;line-height:30px;min-width:30px;text-align:center}
+  .tgd.red b{color:var(--bad)}.tgd.sat b{color:#1d63c7}
+  .tgd.today b{background:var(--ink);color:var(--bg);border-radius:50%}
+  .tgd[aria-selected=true]{background:color-mix(in srgb,var(--brand) 8%,transparent)}
+  .tgall{grid-auto-rows:21px;row-gap:2px;padding-top:4px;padding-bottom:4px;min-height:30px;max-height:125px;overflow-y:auto}
+  .tgl{font-size:12px;color:var(--mute);text-align:right;padding-right:8px;grid-column:1;grid-row:1}
+  .tgsc{flex:1;min-height:0;overflow-y:scroll;scrollbar-gutter:stable}
+  .tgbody{position:relative}
+  .tghrs{position:relative}
+  .tghrs span{position:absolute;right:8px;transform:translateY(-50%);font-size:12px;color:var(--mute)}
+  .tgcol{position:relative;border-left:1px solid var(--line);cursor:pointer;background:repeating-linear-gradient(to bottom,transparent 0 47px,color-mix(in srgb,var(--line) 70%,transparent) 47px 48px)}
+  .tgev{position:absolute;overflow:hidden;border-left:3px solid var(--c);border-radius:4px;padding:2px 6px;font-size:12px;line-height:1.35;background:color-mix(in srgb,var(--c) 15%,var(--card));transition:box-shadow .15s}
+  .tgev:hover{box-shadow:0 3px 10px rgba(0,0,0,.2);z-index:2}
+  .tgev b{display:block;color:var(--title);font-size:12.5px}
+  .tgev span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--mute);font-size:11.5px}
+  .tgnow{position:absolute;left:50px;right:0;height:0;border-top:2px solid var(--acc);pointer-events:none;z-index:3}
+  .tgnow span{position:absolute;left:-48px;top:-10px;background:var(--acc);color:#fff;font-size:11.5px;line-height:18px;border-radius:9px;padding:0 6px}
 }
+@media (prefers-reduced-motion:reduce){body,#side,.fab,.cdc,.mInL,.mInR,.panin #calDetail,.panin #calEdit,.panin #calSetup,.panin #calPanX{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
-<header><img src="icon-192.png" alt=""><h1 id="title">名片</h1><button class="hide" id="btnBackTop" type="button">返回</button></header>
+<header><img src="icon-192.png" alt=""><h1 id="title">名片</h1><button class="hide" id="btnBackTop" type="button">返回</button><button id="btnSide" type="button" title="顯示或收合右側欄">側欄</button></header>
 <div id="loginBar" class="hide"><span>Google 登入已過期。未存檔的資料都保存在手機上，不會遺失。</span><button type="button" id="btnLoginBar" disabled>重新登入</button></div>
 <main>
   <section class="card hide" id="v-setup"><h2>尚未設定</h2><p class="mute">請在 <code>config.js</code> 填入 Google 用戶端 ID。</p></section>
@@ -431,16 +536,16 @@ body{overflow-x:hidden}
     <div id="calMain">
       <div class="card hide note" id="calTodo"></div>
       <div class="card" id="calCard">
-        <div class="calbar">
+        <div class="caltop"><div class="calbar">
           <button type="button" class="ghost small" id="calPrev" aria-label="上一頁">‹</button>
           <h2 id="calTitle"></h2>
           <button type="button" class="ghost small" id="calNext" aria-label="下一頁">›</button>
         </div>
         <div class="row" style="margin-top:8px;justify-content:space-between">
           <span class="seg" id="calViewSw"><button type="button" data-v="month">月</button><button type="button" data-v="week">週</button></span>
-          <span class="row" style="margin:0;gap:6px"><button type="button" class="ghost small" id="calToday">今天</button><button type="button" class="ghost small" id="calSetBtn">⚙ 設定</button></span>
+          <span class="row" style="margin:0;gap:6px"><button type="button" class="ghost small" id="calToday">今天</button><button type="button" class="ghost small" id="calSetBtn">⚙ 設定</button><button type="button" class="small" id="calNew">＋ 行程</button></span>
         </div>
-        <div class="bchips noswipe" id="calBooks"></div>
+        <div class="bchips noswipe" id="calBooks"></div></div>
         <div class="cgrid" id="calGrid" role="grid" aria-label="月曆"></div>
         <div class="cweekv hide" id="calWeek"></div>
         <p class="prog" id="calState" style="margin:6px 4px 0"></p>
@@ -454,6 +559,7 @@ body{overflow-x:hidden}
     </div>
     <div id="calDetail" class="card hide"></div>
     <div id="calSetup" class="card hide"></div>
+    <button type="button" id="calPanX" aria-label="關閉面板" title="關閉（Esc）">✕</button>
     <div id="calEdit" class="card hide">
       <h2 id="ceHead">新增行程</h2>
       <div class="note" id="ceScanBox" style="margin-bottom:6px">

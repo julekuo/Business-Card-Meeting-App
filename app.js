@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.18.0';
+const APP_VERSION = '2.19.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
-const APP_DATE = '2026-12-24';
+const APP_DATE = '2026-12-27';
 const CHANGES = [
+  'v2.19.0（2026-12-27）：桌機行事曆放到全版，格子與每天顯示的行程數隨視窗大小調整；點行程或新增行程時，右側面板滑入、月曆留在旁邊；週檢視改為時間軸（整天列、目前時間線、點空白處新增）；側欄可收合；名片、行程、會面清單加上分隔線與類型符號，標籤改莫蘭迪藍、重點摘要改莫蘭迪深綠',
   'v2.18.0（2026-12-24）：桌機／寬螢幕版面：選單移到左側；螢幕夠寬時右邊多一個側欄，可切換「行程」（預設，顯示選取那天的行程）、「名片」（找人、看名片與會面紀錄）、「會面」（最近的會面）；點月曆上的會面行程，側欄直接顯示參加者的名片。手機版不變',
   'v2.17.0（2026-12-24）：行事曆設定新增「搬移行程」，可把 Google 主日曆的行程整批搬到「正工程司」等行事曆（事件 ID 不變，會面連結、提醒、重複設定都保留）；新增「會面紀錄同步的行程放在」設定，預設「正工程司」，並自動套「會面」標籤顏色；會面表單選既有行程時，會查所有行事曆',
   'v2.16.0（2026-12-24）：設定頁新增「介面顏色」：7 組配色可選（含配合新圖示的青綠），也能自訂主色與強調色；外觀可選跟隨系統、淺色或深色',
@@ -87,6 +88,20 @@ const SYNC_EVERY = 15 * 60000, SYNC_ON_RETURN = 5 * 60000, IMG_CACHE_MAX = 200 *
 /* ================= 小工具 ================= */
 const $ = id => document.getElementById(id);
 function el(tag, props, ...kids) { const e = document.createElement(tag); Object.assign(e, props || {}); for (const k of kids) if (k != null && k !== false) e.append(k); return e; }
+// 類型符號（線條圖示，顏色跟著文字）
+const ICP = {
+  ppl: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M5.8 16c.6-1.7 1.8-2.4 3.2-2.4s2.6.7 3.2 2.4M15 10h3.5M15 14h3.5"/>',
+  ev: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  meet: '<path d="M4 5h11a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 15 13H9l-3.5 3v-3H4a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 4 5z"/><path d="M19 9.5h.5A1.5 1.5 0 0 1 21 11v5a1.5 1.5 0 0 1-1.5 1.5H19V20l-3-2.500h-4"/>',
+  org: '<path d="M4 20V6l8-3v17M12 9h8v11M3 20h18M7.500 8.500v.01M7.500 12v.01M7.500 15.500v.01M16 13v.01M16 16.500v.01"/>',
+  hol: '<path d="M6 21V4M6 5h12l-2.500 4L18 13H6"/>',
+  bd: '<path d="M4 20h16v-7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2zM4 15.500c2 1.500 3 1.500 4 0 1 1.500 3 1.500 4 0 1 1.500 3 1.500 4 0 1 1.500 2 1.500 4 0M12 11V7M12 4.500v.01"/>',
+  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>',
+  who: '<circle cx="12" cy="8" r="3.500"/><path d="M5 20c.8-4 3.500-6 7-6s6.200 2 7 6"/>',
+  pin: '<path d="M12 21c4.500-5 6.500-8 6.500-11a6.500 6.500 0 0 0-13 0c0 3 2 6 6.500 11z"/><circle cx="12" cy="10" r="2.300"/>',
+};
+const ico = (k, cls) => { const i = el('span', { className: 'ico ' + (cls || ''), ariaHidden: 'true' }); i.innerHTML = `<svg viewBox="0 0 24 24">${ICP[k]}</svg>`; return i; };
+const meta = (k, ...t) => el('div', { className: 'meta' }, ico(k, 'sm'), el('span', {}, ...t));
 const pad2 = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 const today = () => ymd(new Date());
@@ -288,6 +303,7 @@ function show(v) {
   if (v === 'settings') refreshLocal();
   if (v === 'meet') refreshDocs();
   if (v === 'cal') renderCal();
+  layout(); drawSide();
   tabAnim(from, v);
 }
 // 主分頁切換的滑入動畫：往右邊的分頁從右滑入，往左邊的從左滑入
@@ -1011,7 +1027,7 @@ function renderRecentCards() {
   const rows = D.cards.slice(-20).reverse();
   if (!rows.length) { box.append(el('p', { className: 'mute', textContent: ready ? '還沒有名片。' : '登入後顯示' })); return; }
   for (const v of rows) {
-    const it = el('div', { className: 'item' }, el('div', {}, el('b', { textContent: v[2] || '（無姓名）' }), el('span', { className: 'mute', textContent: [v[3], v[5]].filter(Boolean).join('・') })), el('span', { className: 'when', textContent: v[12] || '' }));
+    const it = el('div', { className: 'item' }, ico('ppl', 'type'), el('div', {}, el('b', { textContent: v[2] || '（無姓名）' }), el('span', { className: 'mute', textContent: [v[3], v[5]].filter(Boolean).join('・') })), el('span', { className: 'when', textContent: v[12] || '' }));
     it.onclick = () => openPerson(pidKey.get(v[1]), 'cards');
     box.append(it);
   }
@@ -2385,22 +2401,24 @@ async function saveMeeting(it) {
 function meetEl(m) {
   const names = partNames(m[0]).join('、');
   const atts = D.atts.filter(a => a[1] === m[0]);
-  const det = el('details', {},
-    el('summary', {}, el('div', { className: 'item', style: 'border:0;padding:0' },
-      el('div', {}, el('b', { textContent: m[3] || names || '會面' }), el('div', { className: 'mute', textContent: [m[3] ? names : '', m[2], ...meetOrgNames(m[0]).map(n => '#' + n)].filter(Boolean).join('・') })),
-      el('span', { className: 'when', textContent: m[1] || '' }))));
+  const on = meetOrgNames(m[0]);
+  const det = el('details', { className: 'mrow' },
+    el('summary', {}, el('div', { className: 'mi' }, ico('meet', 'type'),
+      el('div', {}, el('b', { textContent: m[3] || names || '會面' }), meta('clock', m[1] || ''),
+        m[3] && names ? meta('who', names) : null, m[2] ? meta('pin', m[2]) : null,
+        on.length ? el('div', { className: 'htags' }, ...on.map(n => el('span', { className: 'htag', textContent: '#' + n }))) : null))));
   const body = el('div', { style: 'padding:8px 0 4px' });
-  if (m[5]) body.append(el('div', { className: 'f', textContent: '重點摘要' }), el('div', { className: 'pre', textContent: m[5] }));
-  if (m[4]) body.append(el('div', { className: 'f', textContent: '談話內容' }), el('div', { className: 'pre', textContent: m[4] }));
+  if (m[5]) body.append(el('div', { className: 'f fsum', textContent: '重點摘要' }), el('div', { className: 'pre sum', textContent: m[5] }));
+  if (m[4]) body.append(el('div', { className: 'f flab', textContent: '談話內容' }), el('div', { className: 'pre', textContent: m[4] }));
   if (atts.length) {
-    body.append(el('div', { className: 'f', textContent: '附件' }));
+    body.append(el('div', { className: 'f flab', textContent: '附件' }));
     for (const a of atts) body.append(el('div', {}, fileLink(a[3], (a[2] || '檔案') + '：' + (a[5] || a[3]), a[2])));
   }
   const mg = mOrgs.get(m[0]) || [];
   if (mg.length) {
     const t = el('div', { className: 'tags', style: 'margin-top:8px' });
-    for (const gid of mg) { const g = orgs.get(gid); if (!g || (view === 'group' && gid === curGroup)) continue; const b = el('button', { type: 'button', className: 'tag', textContent: '# ' + g.name }); b.onclick = () => openGroup(gid); t.append(b); }
-    if (t.children.length) body.append(el('div', { className: 'f', textContent: '相關事項' }), t);
+    for (const gid of mg) { const g = orgs.get(gid); if (!g || (view === 'group' && gid === curGroup)) continue; const b = el('button', { type: 'button', className: 'tag blue', textContent: '# ' + g.name }); b.onclick = () => openGroup(gid); t.append(b); }
+    if (t.children.length) body.append(el('div', { className: 'f flab', textContent: '相關事項' }), t);
   }
   const r = el('div', { className: 'row' });
   const eb = el('button', { type: 'button', className: 'small', textContent: '編輯／補充' }); eb.onclick = () => editMeeting(m);
@@ -2812,10 +2830,10 @@ function runSearch() {
   }
   out.sort((a, b) => (b.last || '').localeCompare(a.last || '') || b.e.cards.length - a.e.cards.length || a.e.name.localeCompare(b.e.name, 'zh-Hant'));
   const gs = q ? [...orgs.values()].filter(g => norm(g.name + ' ' + g.note).includes(q)) : [];
-  for (const g of gs) { const it = el('div', { className: 'item' }, el('div', {}, el('b', { textContent: g.name }), el('span', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人` })), el('span', { className: 'when', textContent: '單位／事項' })); it.onclick = () => openGroup(g.id); box.append(it); }
+  for (const g of gs) { const it = el('div', { className: 'item' }, ico('org', 'type'), el('div', {}, el('b', { textContent: g.name }), el('span', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人` })), el('span', { className: 'when', textContent: '單位／事項' })); it.onclick = () => openGroup(g.id); box.append(it); }
   $('sCount').textContent = (gs.length ? `${gs.length} 個單位／事項、` : '') + `找到 ${out.length} 人` + (out.length > 100 ? '，顯示前 100 位' : '');
   for (const { e, snip, last } of out.slice(0, 100)) {
-    const it = el('div', { className: 'item' }, el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: e.org }), snip), el('span', { className: 'when', textContent: last ? last.slice(0, 10) : '' }));
+    const it = el('div', { className: 'item' }, ico('ppl', 'type'), el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: e.org }), snip), el('span', { className: 'when', textContent: last ? last.slice(0, 10) : '' }));
     it.onclick = () => openPerson(e.key, 'search');
     box.append(it);
   }
@@ -2890,6 +2908,9 @@ const saveCalSet = () => { try { localStorage.setItem('calSet', JSON.stringify(c
 let calVis = {}; try { calVis = JSON.parse(localStorage.getItem('calVis') || '{}'); } catch (e) {}
 const visOf = cal => calVis[cal] !== false;
 let calMonth = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
+const deskQ = matchMedia('(min-width: 900px)'), wideQ = matchMedia('(min-width: 1200px)');
+let sidePref = null; try { sidePref = localStorage.getItem('sideOpen'); } catch (e) {}
+const sideOn = () => deskQ.matches && !$('side').classList.contains('hide') && (sidePref == null ? wideQ.matches : sidePref === '1');
 let calSel = today(), calMode = 'month', calCur = null, calEditing = null, calOnlyMeet = false, calLoading = false, calAgain = false, booksBusy = false;
 const calData = new Map(); // 'YYYY-MM' → { t, evs, hols, err }
 const monthKey = d => ymd(d).slice(0, 7);
@@ -3042,20 +3063,19 @@ const dayList = (d, items) => items.filter(x => x.sd <= d && x.ed >= d).sort((p,
 const itemTitle = x => x.k === 'bd' ? x.names.join('、') + ' 生日' : x.ev ? x.ev.summary.replace(/^會面：/, '') : (x.row[3] || partNames(x.row[0]).join('、') || '會面');
 const itemColor = x => x.k === 'hol' ? '#d50000' : x.k === 'bd' ? '#e67c73' : x.ev ? colorOf(x.ev) : 'var(--acc)';
 const isSpan = x => x.k === 'hol' || x.k === 'bd' || x.ev?.allDay || x.sd !== x.ed;
-function openItem(x) { if (x.k === 'bd') return; sideShowParts(x.row); calCur = { ev: x.ev, rowId: x.row?.[0] || '' }; calMode = 'detail'; renderCal(); scrollTo(0, 0); }
+function openItem(x) { if (x.k === 'bd') return; calCur = { ev: x.ev, rowId: x.row?.[0] || '' }; calMode = 'detail'; renderCal(); scrollTo(0, 0); }
 
 /* ---------- 畫面 ---------- */
-function calBackBtn() { if (view === 'cal') $('btnBackTop').classList.toggle('hide', calMode === 'month'); }
+function calBackBtn() { if (view === 'cal') $('btnBackTop').classList.toggle('hide', calMode === 'month' || deskQ.matches); }
 async function renderCal(force) {
   if (view !== 'cal') return;
   const perm = !token || hasCal();
   $('calNoPerm').classList.toggle('hide', perm);
   $('calBooksAsk').classList.toggle('hide', !token || !hasCal() || hasBooks());
-  for (const [id, m] of [['calMain', 'month'], ['calDetail', 'detail'], ['calEdit', 'edit'], ['calSetup', 'set']]) $(id).classList.toggle('hide', calMode !== m);
-  calBackBtn();
-  if (calMode === 'detail') { renderEvDetail(); return; }
-  if (calMode === 'set') { renderCalSet(); return; }
-  if (calMode !== 'month') return;
+  for (const [id, m] of [['calMain', 'month'], ['calDetail', 'detail'], ['calEdit', 'edit'], ['calSetup', 'set']]) $(id).classList.toggle('hide', m === 'month' ? calMode !== m && !deskQ.matches : calMode !== m);
+  calBackBtn(); layout();
+  if (calMode === 'detail') renderEvDetail(); else if (calMode === 'set') renderCalSet();
+  if (calMode !== 'month' && !deskQ.matches) return;
   ensureBooks().then(made => { if (made && view === 'cal') renderCal(true); });
   drawTodo(); drawCal();
   if (!perm) return;
@@ -3067,7 +3087,7 @@ async function renderCal(force) {
   try { for (const x of months) await loadMonth(x, force); $('calState').textContent = months.some(x => calData.get(monthKey(x))?.err) ? '離線，顯示上次的資料' : ''; }
   catch (e) { $('calState').textContent = e.login ? '請重新登入' : '讀不到日曆：' + e.message; }
   finally { calLoading = false; }
-  if (view === 'cal' && calMode === 'month') { drawCal(); if (m !== calMonth || calAgain) { calAgain = false; renderCal(); } }
+  if (view === 'cal' && (calMode === 'month' || deskQ.matches)) { drawCal(); if (m !== calMonth || calAgain) { calAgain = false; renderCal(); } }
 }
 function drawChips() {
   const box = $('calBooks'); box.textContent = '';
@@ -3094,7 +3114,7 @@ function drawCal() {
 const gridStart = m => { const s = new Date(m.getFullYear(), m.getMonth(), 1); s.setDate(1 - ((s.getDay() - calSet.ws + 7) % 7)); return s; };
 function weekOf(d) { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - ((x.getDay() - calSet.ws + 7) % 7)); const a = ymd(x); return [a, addDays(a, 6)]; }
 function drawMonth() {
-  const grid = $('calGrid'), td = today(), mon = calMonth.getMonth(), LANES = 4;
+  const grid = $('calGrid'), td = today(), mon = calMonth.getMonth(); let LANES = 4;
   $('calTitle').textContent = `${calMonth.getFullYear()} 年 ${mon + 1} 月`;
   grid.textContent = '';
   const head = el('div', { className: 'cwd' });
@@ -3103,6 +3123,7 @@ function drawMonth() {
   const s0 = ymd(gridStart(calMonth));
   const weeks = (() => { const last = ymd(new Date(calMonth.getFullYear(), mon + 1, 0)); return Math.ceil((dayDiff(s0, last) + 1) / 7); })();
   const items = itemsIn(s0, addDays(s0, weeks * 7 - 1));
+  if (deskQ.matches) { LANES = calLanes(weeks); grid.style.setProperty('--ln', LANES); }
   for (let w = 0; w < weeks; w++) {
     const a = addDays(s0, w * 7), b = addDays(a, 6);
     const wk = el('div', { className: 'cweek', role: 'row' });
@@ -3113,7 +3134,7 @@ function drawMonth() {
       const c = el('div', { className: cls, role: 'gridcell', tabIndex: 0, ariaLabel: `${dt.getMonth() + 1}月${dt.getDate()}日，${n} 個項目` }, el('span', { className: 'n', textContent: dt.getDate() }));
       c.style.gridColumn = String(i + 1);
       c.setAttribute('aria-selected', d === calSel);
-      const pick = () => { if (calSel === d && dt.getMonth() === mon) { calSet.view = 'week'; saveCalSet(); renderCal(); return; } calSel = d; if (dt.getMonth() !== mon) { calMonth = new Date(dt.getFullYear(), dt.getMonth(), 1); renderCal(); } else drawMonth(); };
+      const pick = () => { if (deskQ.matches) { deskPick(d, dt, mon); return; } if (calSel === d && dt.getMonth() === mon) { calSet.view = 'week'; saveCalSet(); renderCal(); return; } calSel = d; if (dt.getMonth() !== mon) { calMonth = new Date(dt.getFullYear(), dt.getMonth(), 1); renderCal(); } else drawMonth(); };
       c.onclick = pick; c.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); } };
       wk.append(c);
     }
@@ -3126,13 +3147,16 @@ function drawMonth() {
       if (L >= LANES) { for (let c = c0; c <= c1; c++) hidden[c]++; continue; }
       lanes[L] = lanes[L] || new Array(7).fill(false); for (let c = c0; c <= c1; c++) lanes[L][c] = true;
       const span = isSpan(x), col = itemColor(x);
-      const bar = el('div', { className: 'cbar' + (span ? ' solid' : '') + (x.sd < a ? ' cont' : '') + (x.ed > b ? ' more' : ''), textContent: itemTitle(x) });
+      const bar = el('div', { className: 'cbar' + (span ? ' solid' : '') + (x.sd < a ? ' cont' : '') + (x.ed > b ? ' more' : '') }, el('span', { className: 't', textContent: itemTitle(x) }));
+      const tm = span ? '' : timeKey(x, x.sd); if (tm) bar.append(el('span', { className: 'tm', textContent: tm }));
+      bar.title = (tm ? tm + '　' : '') + itemTitle(x);
+      bar.onclick = ev => { ev.stopPropagation(); openItem(x); };
       bar.style.gridColumn = `${c0 + 1} / span ${c1 - c0 + 1}`; bar.style.gridRow = String(L + 2);
       bar.style.setProperty('--c', col);
       if (x.row) bar.classList.add('mt');
       wk.append(bar);
     }
-    hidden.forEach((h, c) => { if (h) { const m = el('div', { className: 'cmore', textContent: `+${h}` }); m.style.gridColumn = String(c + 1); m.style.gridRow = String(LANES + 2); wk.append(m); } });
+    hidden.forEach((h, c) => { if (h) { const m = el('div', { className: 'cmore', textContent: `+${h}` }), md = addDays(a, c); m.onclick = ev => { ev.stopPropagation(); calSel = md; setSide(true); setSideTab('day'); drawMonth(); }; m.style.gridColumn = String(c + 1); m.style.gridRow = String(LANES + 2); wk.append(m); } });
     grid.append(wk);
   }
   drawDay(items);
@@ -3144,8 +3168,8 @@ function itemRow(x, d) {
   if (r) { const ns = partNames(r[0]); sub.push(el('span', { className: 'mtag', textContent: isPlanned(r) ? '預定會面' : '會面' }), ns.join('、')); }
   const place = e && x.k === 'ev' ? e.location : r?.[2];
   if (place) sub.push((sub.length ? '・' : '') + place);
-  if (e && x.k === 'ev') { const lb = labelOf(e); if (lb) sub.push((sub.length ? '・' : '') + lb); }
-  const it = el('div', { className: 'item ci' + (x.k === 'bd' ? ' bd' : ''), role: 'button', tabIndex: 0 }, el('i', { className: 'cbarv', style: `background:${itemColor(x)}` }), el('span', { className: 'when', textContent: when }),
+  if (e && x.k === 'ev') { const lb = labelOf(e); if (lb) sub.push(sub.length ? '・' : '', el('span', { className: 'htag', textContent: lb })); }
+  const it = el('div', { className: 'item ci' + (x.k === 'bd' ? ' bd' : ''), role: 'button', tabIndex: 0 }, el('i', { className: 'cbarv', style: `background:${itemColor(x)}` }), ico(x.k === 'hol' ? 'hol' : x.k === 'bd' ? 'bd' : r ? 'meet' : 'ev', 'type'), el('span', { className: 'when', textContent: when }),
     el('div', {}, el('b', { textContent: itemTitle(x) }), sub.length ? el('div', { className: 'mute' }, ...sub) : null));
   it.onclick = () => openItem(x); it.onkeydown = ev => { if (ev.key === 'Enter') openItem(x); };
   return it;
@@ -3160,6 +3184,8 @@ function drawDay(items) {
   drawSide('day');
 }
 function drawWeek() {
+  if (deskQ.matches) { drawTimeWeek(); return; }
+  $('calWeek').classList.remove('tg');
   const [a, b] = weekOf(calSel), td = today();
   const da = new Date(a + 'T12:00:00'), db = new Date(b + 'T12:00:00');
   $('calTitle').textContent = da.getMonth() === db.getMonth() ? `${da.getFullYear()} 年 ${da.getMonth() + 1} 月 ${da.getDate()}–${db.getDate()} 日` : `${da.getMonth() + 1}/${da.getDate()} – ${db.getMonth() + 1}/${db.getDate()}`;
@@ -3201,11 +3227,11 @@ function renderEvDetail() {
     const keys = [...new Set(D.parts.filter(p => p[0] === r[0]).map(p => pidKey.get(p[1])).filter(Boolean))];
     if (keys.length) {
       const t = el('div', { className: 'tags' });
-      for (const k of keys) { const en = ents.get(k); if (!en) continue; const b = el('button', { type: 'button', className: 'tag', textContent: en.name }); b.onclick = () => openPerson(k, 'cal'); t.append(b); }
+      for (const k of keys) { const en = ents.get(k); if (!en) continue; const b = el('button', { type: 'button', className: 'tag', textContent: en.name }); b.onclick = () => { if (deskQ.matches) sideShow(k); else openPerson(k, 'cal'); }; t.append(b); }
       sec.append(t);
     }
-    const on = meetOrgNames(r[0]); if (on.length) sec.append(el('div', { className: 'mute', style: 'margin-top:6px', textContent: on.map(n => '#' + n).join(' ') }));
-    if (r[5]) sec.append(el('div', { className: 'f', textContent: '重點摘要' }), el('div', { className: 'pre', textContent: r[5] }));
+    const on = meetOrgNames(r[0]); if (on.length) sec.append(el('div', { className: 'htags' }, ...on.map(n => el('span', { className: 'htag', textContent: '#' + n }))));
+    if (r[5]) sec.append(el('div', { className: 'f fsum', textContent: '重點摘要' }), el('div', { className: 'pre sum', textContent: r[5] }));
     else if (r[4]) sec.append(el('div', { className: 'f', textContent: '談話內容' }), el('div', { className: 'pre snip', textContent: r[4] }));
     else sec.append(el('p', { className: 'mute', style: 'margin:6px 0 0', textContent: '還沒有寫內容。' }));
     const ob = el('button', { type: 'button', className: 'small', textContent: isPlanned(r) ? '開啟會面（會後補寫）' : meetEmpty(r) ? '補寫會面紀錄' : '開啟會面紀錄' }); ob.onclick = () => editMeeting(r);
@@ -3256,7 +3282,7 @@ function drawTodo() {
     .sort((a, b) => String(b[1]).localeCompare(String(a[1])));
   box.textContent = ''; box.classList.toggle('hide', !rows.length);
   if (!rows.length) return;
-  box.append(el('h2', { textContent: `待補會面紀錄（${rows.length}）`, style: 'margin:0 0 4px' }));
+  const th = el('h2', { textContent: `待補會面紀錄（${rows.length}）`, style: 'margin:0 0 4px' }); th.onclick = () => box.classList.toggle('open'); box.append(th);
   for (const r of rows.slice(0, 5)) {
     const w = el('button', { type: 'button', className: 'small', textContent: '寫紀錄' }); w.onclick = () => editMeeting(r);
     const k = el('button', { type: 'button', className: 'link', textContent: '不用寫' });
@@ -3496,6 +3522,7 @@ function renderCalSet() {
 }
 /* ---------- 操作 ---------- */
 function calStep(n) {
+  calAnim(n);
   if (calSet.view === 'week') { calSel = addDays(calSel, 7 * n); const d = new Date(calSel + 'T12:00:00'); calMonth = new Date(d.getFullYear(), d.getMonth(), 1); }
   else { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + n, 1); calSel = ymd(calMonth); }
   renderCal();
@@ -3504,7 +3531,7 @@ $('calPrev').onclick = () => calStep(-1);
 $('calNext').onclick = () => calStep(1);
 $('calToday').onclick = () => { const d = new Date(); calMonth = new Date(d.getFullYear(), d.getMonth(), 1); calSel = today(); renderCal(); };
 $('calAdd').onclick = () => openEvEdit(null);
-$('calFab').onclick = () => openEvEdit(null);
+$('calFab').onclick = () => openEvEdit(null); $('calNew').onclick = () => openEvEdit(null);
 $('calSetBtn').onclick = () => { calMode = 'set'; renderCal(); scrollTo(0, 0); };
 $('btnCalSet').onclick = () => { calMode = 'set'; show('cal'); };
 $('calBooksBtn').onclick = login;
@@ -3625,15 +3652,13 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { 
 applyTheme();
 
 /* ================= 桌機側欄（寬螢幕三欄：選單｜主畫面｜側欄） ================= */
-const wideQ = matchMedia('(min-width: 1200px)');
 let sideTab = (() => { try { return localStorage.getItem('sideTab') || 'day'; } catch (e) { return 'day'; } })(), sideKey = null, sideQ = '', sideLoading = '';
 function setSideTab(t, keep) { sideTab = t; if (!keep) { try { localStorage.setItem('sideTab', t); } catch (e) {} } drawSide(); }
 for (const b of document.querySelectorAll('#side [data-st]')) b.onclick = () => { if (b.dataset.st === 'ppl') sideKey = null; setSideTab(b.dataset.st); };
-wideQ.addEventListener('change', () => drawSide());
 function drawSide(only) {
-  if (!wideQ.matches || !ready || (only && only !== sideTab)) return;
+  if (!sideOn() || !ready || (only && only !== sideTab)) return;
   for (const b of document.querySelectorAll('#side [data-st]')) b.setAttribute('aria-pressed', b.dataset.st === sideTab);
-  const box = $('sideBody'); box.textContent = '';
+  const box = $('sideBody'); box.textContent = ''; box.className = 'list';
   if (sideTab === 'ppl') sidePpl(box); else if (sideTab === 'meet') sideMeets(box); else sideDay(box);
 }
 function goCal(fn) { if (view !== 'cal') show('cal'); fn(); }
@@ -3641,7 +3666,7 @@ function sideDay(box) {
   const d = calSel, dt = new Date(d + 'T12:00:00');
   const nav = el('div', { className: 'sideNav' });
   const btn = (t, f, cls) => { const b = el('button', { type: 'button', className: cls || 'ghost', textContent: t }); b.onclick = f; return b; };
-  const go = n => { calSel = n ? addDays(calSel, n) : today(); const x = new Date(calSel + 'T12:00:00'); if (view === 'cal' && calMode === 'month' && monthKey(x) !== monthKey(calMonth)) { calMonth = new Date(x.getFullYear(), x.getMonth(), 1); renderCal(); } else if (view === 'cal' && calMode === 'month') drawCal(); drawSide(); };
+  const go = n => { calSel = n ? addDays(calSel, n) : today(); const x = new Date(calSel + 'T12:00:00'); if (view === 'cal' && (calMode === 'month' || deskQ.matches) && monthKey(x) !== monthKey(calMonth)) { calMonth = new Date(x.getFullYear(), x.getMonth(), 1); renderCal(); } else if (view === 'cal') drawCal(); drawSide(); };
   nav.append(btn('‹', () => go(-1)), el('b', { textContent: `${dt.getMonth() + 1} 月 ${dt.getDate()} 日（${WD[dt.getDay()]}）` }), btn('›', () => go(1)), btn('今天', () => go(0)));
   box.append(nav);
   const mk = monthKey(dt);
@@ -3661,7 +3686,7 @@ function sidePpl(box) {
     const out = [...ents.values()].filter(e => e.name && (!s || e.text.includes(s) || (sd.length >= 4 && e.phones.some(p => p.includes(sd)))))
       .sort((a, b) => entLast(b).localeCompare(entLast(a)) || b.cards.length - a.cards.length || a.name.localeCompare(b.name, 'zh-Hant')).slice(0, 80);
     if (!out.length) list.append(el('p', { className: 'mute', textContent: '找不到符合的人。' }));
-    for (const e of out) { const it = el('div', { className: 'item', role: 'button', tabIndex: 0 }, el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: e.org })), el('span', { className: 'when', textContent: entLast(e).slice(0, 10) })); it.onclick = () => { sideKey = e.key; drawSide(); }; list.append(it); }
+    for (const e of out) { const it = el('div', { className: 'item', role: 'button', tabIndex: 0 }, ico('ppl', 'type'), el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: e.org })), el('span', { className: 'when', textContent: entLast(e).slice(0, 10) })); it.onclick = () => { sideKey = e.key; drawSide(); }; list.append(it); }
   };
   q.oninput = fill; box.append(q, list); fill();
 }
@@ -3688,11 +3713,106 @@ function sideMeets(box) {
   if (!rows.length) box.append(el('p', { className: 'mute', textContent: '還沒有會面紀錄。' }));
   for (const m of rows) box.append(meetEl(m));
 }
-// 點月曆上的會面行程時，側欄改顯示參加者（第一位）的名片與會面紀錄
-function sideShowParts(row) {
-  if (!wideQ.matches || !row) return;
-  const pid = D.parts.find(p => p[0] === row[0])?.[1], k = pid && pidKey.get(pid);
-  if (k && ents.has(k)) { sideKey = k; setSideTab('ppl', true); }
+/* ================= 桌機版面：側欄開關、右側面板、全版月曆、時間軸週檢視 ================= */
+let panWas = false;
+function layout() {
+  const b = document.body.classList, cal = deskQ.matches && view === 'cal', pan = cal && calMode !== 'month';
+  b.toggle('calfull', cal); b.toggle('hasside', sideOn()); b.toggle('panel', pan);
+  $('btnSide').setAttribute('aria-pressed', sideOn());
+  if (pan && !panWas) { b.add('panin'); setTimeout(() => b.remove('panin'), 320); }
+  panWas = pan;
+}
+function setSide(on) { sidePref = on ? '1' : '0'; try { localStorage.setItem('sideOpen', sidePref); } catch (e) {} layout(); drawSide(); }
+$('btnSide').onclick = () => setSide(!sideOn());
+const onDesk = () => { layout(); drawSide(); if (view === 'cal') renderCal(); };
+deskQ.addEventListener('change', onDesk); wideQ.addEventListener('change', onDesk);
+function closePanel() { if (view === 'cal' && calMode !== 'month') { calMode = 'month'; renderCal(); } }
+$('calPanX').onclick = closePanel;
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !deskQ.matches || !$('viewer').classList.contains('hide')) return;
+  if (calMode === 'edit' && $('ceTitle').value.trim()) return; // 已經在填表單，不要一按就關掉
+  closePanel();
+});
+// 面板裡點參加者：側欄顯示那個人的名片，月曆留在原處
+function sideShow(k) { sideKey = k; calMode = 'month'; if (!sideOn()) setSide(true); setSideTab('ppl', true); renderCal(); }
+// 換月、換週的滑入動畫
+function calAnim(n) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const id of ['calGrid', 'calWeek']) { const g = $(id); g.classList.remove('mInL', 'mInR'); void g.offsetWidth; g.classList.add(n > 0 ? 'mInL' : 'mInR'); setTimeout(() => g.classList.remove('mInL', 'mInR'), 260); }
+}
+// 每週放得下幾列行程（依視窗高度）
+let calLn = 0;
+function calLanes(weeks) {
+  const h = $('calGrid').clientHeight; if (h < 120) return calLn || 4;
+  return calLn = Math.max(1, Math.min(14, Math.floor(((h - 24) / weeks - 30 - 16) / 23)));
+}
+{ let t = 0, last = 0; new ResizeObserver(() => { const h = $('calGrid').clientHeight; if (!deskQ.matches || view !== 'cal' || calSet.view !== 'month' || h < 120 || Math.abs(h - last) < 4) return; last = h; clearTimeout(t); t = setTimeout(drawMonth, 60); }).observe($('calGrid')); }
+// 桌機點日期：選取那天；再點一次新增行程；新增表單開著時，改表單日期
+function deskPick(d, dt, mon) {
+  const again = calSel === d && calMode === 'month'; calSel = d;
+  if (calMode === 'edit' && !calEditing) { $('ceSD').value = d; $('ceED').value = d; drawMonth(); return; }
+  if (again) { openEvEdit(null); return; }
+  if (calMode === 'detail') calMode = 'month';
+  if (dt.getMonth() !== mon) { calMonth = new Date(dt.getFullYear(), dt.getMonth(), 1); calAnim(dt < new Date(dt.getFullYear(), mon, 1) ? -1 : 1); }
+  if (sideTab === 'day' || sideKey == null) drawSide('day');
+  renderCal();
+}
+const HPX = 48, mins = t => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+let twKey = '', twTop = 0;
+function drawTimeWeek() {
+  const [a, b] = weekOf(calSel), td = today(), items = itemsIn(a, b), box = $('calWeek');
+  const da = new Date(a + 'T12:00:00'), db = new Date(b + 'T12:00:00');
+  $('calTitle').textContent = `${da.getFullYear()} 年 ${da.getMonth() + 1} 月 ${da.getDate()} 日 – ${da.getMonth() === db.getMonth() ? '' : db.getMonth() + 1 + ' 月 '}${db.getDate()} 日`;
+  const old = box.querySelector('.tgsc'); if (old && twKey === a) twTop = old.scrollTop;
+  box.textContent = ''; box.classList.add('tg');
+  const reds = new Set(items.filter(x => x.k === 'hol').flatMap(x => { const o = []; for (let d = x.sd; d <= x.ed; d = addDays(d, 1)) o.push(d); return o; }));
+  const head = el('div', { className: 'tghead' }, el('span', {}));
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(a, i), w = new Date(d + 'T12:00:00').getDay();
+    const h = el('button', { type: 'button', className: 'tgd' + (reds.has(d) || w === 0 ? ' red' : w === 6 ? ' sat' : '') + (d === td ? ' today' : '') }, el('span', { textContent: '週' + WD[w] }), el('b', { textContent: +d.slice(8) }));
+    h.setAttribute('aria-selected', d === calSel); h.onclick = () => { calSel = d; drawTimeWeek(); }; head.append(h);
+  }
+  // 整天與跨日：上方的色帶
+  const all = el('div', { className: 'tgall' }, el('span', { className: 'tgl', textContent: '全天' })), lanes = [];
+  for (const x of items.filter(isSpan).sort((p, q) => p.sd.localeCompare(q.sd) || q.ed.localeCompare(p.ed))) {
+    const c0 = Math.max(0, dayDiff(a, x.sd)), c1 = Math.min(6, dayDiff(a, x.ed));
+    let L = 0; while (lanes[L]?.slice(c0, c1 + 1).some(Boolean)) L++;
+    lanes[L] = lanes[L] || new Array(7).fill(false); for (let c = c0; c <= c1; c++) lanes[L][c] = true;
+    const bar = el('div', { className: 'cbar solid' + (x.sd < a ? ' cont' : '') + (x.ed > b ? ' more' : ''), title: itemTitle(x) }, el('span', { className: 't', textContent: itemTitle(x) }));
+    bar.style.gridColumn = `${c0 + 2} / span ${c1 - c0 + 1}`; bar.style.gridRow = String(L + 1); bar.style.setProperty('--c', itemColor(x));
+    bar.onclick = () => openItem(x); all.append(bar);
+  }
+  // 時間軸
+  const sc = el('div', { className: 'tgsc' }), body = el('div', { className: 'tgbody' }); body.style.height = HPX * 24 + 'px';
+  const hrs = el('div', { className: 'tghrs' }); for (let h = 1; h < 24; h++) { const n = el('span', { textContent: h }); n.style.top = h * HPX + 'px'; hrs.append(n); }
+  body.append(hrs);
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(a, i), col = el('div', { className: 'tgcol' + (d === td ? ' now' : '') });
+    col.onclick = ev => { const m = Math.max(0, Math.min(46, Math.floor((ev.clientY - col.getBoundingClientRect().top) / HPX * 2))); newAt(d, m * 30); };
+    const evs = items.filter(x => !isSpan(x) && x.sd === d).map(x => { const s = mins(timeKey(x, d)); const e = x.ev ? mins(x.ev.et) : s + (+x.row[7] || 60); return { x, s, e: Math.max(e, s + 30) }; }).sort((p, q) => p.s - q.s || q.e - p.e);
+    // 時間重疊的並排
+    let grp = [], end = -1; const flush = () => { const n = Math.max(0, ...grp.map(g => g.c)) + 1; for (const g of grp) g.n = n; grp = []; };
+    for (const g of evs) { if (g.s >= end) { flush(); end = -1; } let c = 0; while (grp.some(o => o.c === c && o.e > g.s)) c++; g.c = c; grp.push(g); end = Math.max(end, g.e); } flush();
+    for (const g of evs) {
+      const place = g.x.ev?.location || g.x.row?.[2] || '';
+      const c = el('div', { className: 'tgev', title: itemTitle(g.x) }, el('b', { textContent: itemTitle(g.x) }), el('span', { textContent: `${timeKey(g.x, d)}${g.x.ev ? '–' + g.x.ev.et : ''}` }), place ? el('span', { textContent: place }) : null);
+      c.style.cssText = `top:${g.s / 60 * HPX}px;height:${(g.e - g.s) / 60 * HPX - 2}px;left:${g.c / g.n * 100}%;width:calc(${100 / g.n}% - 4px)`; c.style.setProperty('--c', itemColor(g.x));
+      c.onclick = ev => { ev.stopPropagation(); openItem(g.x); }; col.append(c);
+    }
+    body.append(col);
+  }
+  sc.append(body); box.append(head, all, sc);
+  if (td >= a && td <= b) { const l = el('div', { className: 'tgnow', id: 'tgNow' }, el('span', {})); body.append(l); nowLine(); }
+  if (twKey !== a) { twKey = a; twTop = (td >= a && td <= b ? Math.max(0, Math.min(new Date().getHours() - 2, 8)) : 8) * HPX - 8; }
+  sc.scrollTop = twTop; box.style.setProperty('--sbw', sc.offsetWidth - sc.clientWidth + 'px');
+  drawSide('day');
+}
+function nowLine() { const l = $('tgNow'); if (!l) return; const n = new Date(); l.style.top = (n.getHours() + n.getMinutes() / 60) * HPX + 'px'; l.firstChild.textContent = nowHM(); }
+setInterval(nowLine, 30000);
+function newAt(d, m) {
+  calSel = d; openEvEdit(null); if (calMode !== 'edit') return;
+  $('ceAllDay').checked = false; $('ceST').value = pad2(Math.floor(m / 60)) + ':' + pad2(m % 60);
+  const e = Math.min(m + 60, 1439); $('ceET').value = pad2(Math.floor(e / 60)) + ':' + pad2(e % 60); ceToggle();
 }
 
 /* ================= 開始 ================= */
