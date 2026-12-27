@@ -532,7 +532,7 @@ body{overflow-x:hidden}
   <!-- 行事曆 -->
   <section class="hide" id="v-cal">
     <div id="calNoPerm" class="card hide"><h2>需要 Google 日曆權限</h2><p class="mute" style="margin:0">登出後重新登入，並勾選允許「Google 日曆」，就能在這裡看到行程。</p></div>
-    <div id="calBooksAsk" class="card hide"><h2>啟用「正工程司」「私人」行事曆</h2><p class="mute" style="margin:0">App 會在您的 Google 帳號各建一本日曆，手機內建行事曆也看得到。請重新登入一次，並允許「建立並管理 App 建立的日曆」（只能管理這幾本，碰不到其他日曆）。</p><div class="row"><button type="button" class="small" id="calBooksBtn">重新登入並啟用</button></div></div>
+    <div id="calBooksAsk" class="card hide"><h2>啟用「公務」「私人」行事曆</h2><p class="mute" style="margin:0">App 會在您的 Google 帳號各建一本日曆，手機內建行事曆也看得到。請重新登入一次，並允許「建立並管理 App 建立的日曆」（只能管理這幾本，碰不到其他日曆）。</p><div class="row"><button type="button" class="small" id="calBooksBtn">重新登入並啟用</button></div></div>
     <div id="calMain">
       <div class="card hide note" id="calTodo"></div>
       <div class="card" id="calCard">
@@ -778,6 +778,7 @@ body{overflow-x:hidden}
     <div class="card">
       <div class="who"><img id="avatar" alt=""><div><b id="name"></b><span class="mute" id="email"></span></div></div>
       <div class="row"><button class="ghost small" type="button" id="btnOut">登出</button></div>
+      <p class="mute" style="margin:6px 0 0;font-size:13px">登出會清除這台裝置上暫存的人物、會面、行程與圖片；雲端資料不動，下次登入會重新下載。平常關掉分頁不用登出。</p>
     </div>
     <div class="card">
       <h2>AI 連線</h2>

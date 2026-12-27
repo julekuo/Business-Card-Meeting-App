@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.19.0';
+const APP_VERSION = '2.20.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-27';
 const CHANGES = [
+  'v2.20.0（2026-12-27）：登出時清除這台裝置上的人物、會面、行程與圖片暫存（雲端資料不動；有未上傳的資料會先提醒）；會面同步的行程預設放「公務」行事曆，改名或換裝置都不受影響；App 裡改過的行事曆名稱會同步到 Google 日曆',
   'v2.19.0（2026-12-27）：桌機行事曆放到全版，格子與每天顯示的行程數隨視窗大小調整；點行程或新增行程時，右側面板滑入、月曆留在旁邊；週檢視改為時間軸（整天列、目前時間線、點空白處新增）；側欄可收合；名片、行程、會面清單加上分隔線與類型符號，標籤改莫蘭迪藍、重點摘要改莫蘭迪深綠',
   'v2.18.0（2026-12-24）：桌機／寬螢幕版面：選單移到左側；螢幕夠寬時右邊多一個側欄，可切換「行程」（預設，顯示選取那天的行程）、「名片」（找人、看名片與會面紀錄）、「會面」（最近的會面）；點月曆上的會面行程，側欄直接顯示參加者的名片。手機版不變',
   'v2.17.0（2026-12-24）：行事曆設定新增「搬移行程」，可把 Google 主日曆的行程整批搬到「正工程司」等行事曆（事件 ID 不變，會面連結、提醒、重複設定都保留）；新增「會面紀錄同步的行程放在」設定，預設「正工程司」，並自動套「會面」標籤顏色；會面表單選既有行程時，會查所有行事曆',
@@ -52,7 +53,7 @@ AI_URL = AI_URL || CFG.APPS_SCRIPT_URL || '';
 const SCOPE_CONTACTS = 'https://www.googleapis.com/auth/contacts';
 const SCOPE_DRIVE = 'https://www.googleapis.com/auth/drive.file';
 const SCOPE_CAL = 'https://www.googleapis.com/auth/calendar.events';
-// App 自己建立的日曆（正工程司、私人…）：只能管理 App 建的那幾本
+// App 自己建立的日曆（公務、私人…）：只能管理 App 建的那幾本
 const SCOPE_APPCAL = 'https://www.googleapis.com/auth/calendar.app.created';
 const SCOPES = ['openid', 'email', 'profile', SCOPE_CONTACTS, SCOPE_DRIVE, SCOPE_CAL, SCOPE_APPCAL];
 const ROOT = '名片App', IMG_DIR = '名片圖', ORIG_DIR = '名片原始照片', MEET_DIR = '會面', PPL_DIR = '人物檔案', SHEET_NAME = '名片會面資料庫';
@@ -324,7 +325,7 @@ let D = emptyD();
 let ready = false, storeOk = false, syncing = false, lastSync = 0;
 
 let cacheT;
-function saveCacheSoon() { clearTimeout(cacheT); cacheT = setTimeout(() => DB.put('cache', { k: 'data', D, contacts, groups, me, at: lastSync, owner: store.owner }).catch(() => {}), 800); }
+let saveCacheSoon = () => { clearTimeout(cacheT); cacheT = setTimeout(() => DB.put('cache', { k: 'data', D, contacts, groups, me, at: lastSync, owner: store.owner }).catch(() => {}), 800); };
 async function loadCache() {
   const c = await DB.get('cache', 'data').catch(() => null);
   if (!c) return false;
@@ -2848,7 +2849,22 @@ function setSyncState(up, err) {
     (up ? `；待上傳 ${up} 筆` : '') + (err ? `；上傳失敗 ${err} 筆（到「名片」分頁重試）` : '') + (token ? '' : '；目前未登入');
 }
 $('btnSync').onclick = () => { if (!token) { login(); return; } sync(true); };
-$('btnOut').onclick = () => { if (token && window.google) google.accounts.oauth2.revoke(token, () => {}); token = null; try { localStorage.removeItem('tk'); } catch (e) {} show('signin'); };
+$('btnOut').onclick = async () => {
+  const b = $('btnOut');
+  const [ps, its] = await Promise.all([DB.all('photos').catch(() => []), DB.all('items').catch(() => [])]);
+  const n = ps.filter(p => p.status === 'pending' || p.status === 'scanning' || p.status === 'error').length +
+    its.filter(i => ['queued', 'saving', 'error', 'review'].includes(i.status) || (i.status === 'draft' && ((i.files || []).length || (i.m && (i.m.topic || i.m.content?.trim() || i.m.summary?.trim() || i.m.parts?.length))))).length;
+  if (n && !confirmInline(b, `有 ${n} 筆還沒上傳，再按一次會一起刪除`)) return;
+  b.disabled = true; status('正在登出並清除這台裝置上的資料…');
+  if (token && window.google) { try { google.accounts.oauth2.revoke(token, () => {}); } catch (e) {} }
+  token = null; clearTimeout(cacheT); saveCacheSoon = () => {};
+  let ok = true;
+  for (const t of ['cache', 'imgs', 'photos', 'items']) await DB.clear(t).catch(() => { ok = false; });
+  // 留下外觀、行事曆檢視等偏好與 AI 服務網址；帳號、資料位置與草稿一併清掉
+  try { for (const k of ['tk', 'store', 'activeDraft', 'booksMade', 'booksName']) localStorage.removeItem(k); } catch (e) {}
+  if (!ok) { b.disabled = false; status('已登出，但有些暫存清不掉；請到瀏覽器設定清除這個網站的資料', 6000); show('signin'); return; }
+  location.reload();
+};
 $('btnPing').onclick = async () => {
   $('aiState').className = 'mute'; $('aiState').textContent = '測試中…';
   try {
@@ -2887,7 +2903,7 @@ async function refreshLocal() {
 }
 
 /* ================= 行事曆 ================= */
-// 身份行事曆：App 在使用者 Google 帳號建立的日曆（正工程司、私人…），加上 Google 主日曆（會面同步在這裡）
+// 身份行事曆：App 在使用者 Google 帳號建立的日曆（公務、私人…），加上 Google 主日曆（會面同步在這裡）
 // 行事曆清單與標籤存在試算表「行事曆」分頁，各裝置共用；顯示與否、檢視方式存在手機上
 const CAL_API = 'https://www.googleapis.com/calendar/v3/calendars/';
 const HOLIDAY_CAL = 'zh-tw.taiwan#holiday@group.v.calendar.google.com';
@@ -2895,7 +2911,7 @@ const WD = ['日', '一', '二', '三', '四', '五', '六'];
 // Google 日曆的 11 種行程顏色（colorId → 色碼、名稱）
 const GCOL = { 1: ['#7986cb', '薰衣草紫'], 2: ['#33b679', '鼠尾草綠'], 3: ['#8e24aa', '葡萄紫'], 4: ['#e67c73', '紅鶴粉'], 5: ['#f6bf26', '香蕉黃'], 6: ['#f4511e', '橘子橙'], 7: ['#039be5', '孔雀藍'], 8: ['#616161', '石墨灰'], 9: ['#3f51b5', '藍莓藍'], 10: ['#0b8043', '羅勒綠'], 11: ['#d50000', '番茄紅'] };
 const DEFAULT_BOOKS = [
-  { name: '正工程司', color: '10', labels: [[11, '會議'], [8, '專案－里程碑'], [2, '與承辦討論'], [7, '民眾/跑照/建築師'], [9, '待簽、待討論議題'], [1, '公務備忘'], [3, '休假'], [4, 'K06構想'], [6, '公差外出'], [5, '會面']] },
+  { name: '公務', color: '10', labels: [[11, '會議'], [8, '專案－里程碑'], [2, '與承辦討論'], [7, '民眾/跑照/建築師'], [9, '待簽、待討論議題'], [1, '公務備忘'], [3, '休假'], [4, 'K06構想'], [6, '公差外出'], [5, '會面']] },
   { name: '私人', color: '8', labels: [[7, '生活日常'], [3, '每年重要日子'], [11, '重要行程'], [2, '旅行・健行・健身'], [8, '方堅石'], [6, '輕計畫'], [1, '備忘'], [9, '提醒'], [4, '中國禁聞'], [5, 'Bright Orange']] }
 ];
 const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
@@ -2927,14 +2943,14 @@ function books() {
 const bookOf = cal => books().find(b => b.cal === cal) || { name: cal === 'hol' ? '國定假日' : '行事曆', cal, color: '7', labels: [] };
 const colorOf = e => (GCOL[e.colorId] || GCOL[bookOf(e.cal).color] || GCOL[7])[0];
 const labelOf = e => e.colorId ? (bookOf(e.cal).labels.find(l => String(l[0]) === String(e.colorId)) || [])[1] || '' : '';
-// 第一次授權後，在 Google 帳號建立「正工程司」「私人」兩本日曆
+// 第一次授權後，在 Google 帳號建立「公務」「私人」兩本日曆
 async function ensureBooks() {
   if (booksBusy || !hasBooks() || !ready || !storeOk || !token) return;
-  if ((D.books || []).some(r => r[2] && r[2] !== 'primary')) return;
+  if ((D.books || []).some(r => r[2] && r[2] !== 'primary')) { syncBookNames(); return; }
   try { if (localStorage.getItem('booksMade') === store.owner) return; } catch (e) {}
   booksBusy = true;
   try {
-    status('正在建立「正工程司」「私人」行事曆…');
+    status('正在建立「公務」「私人」行事曆…');
     const rows = [];
     for (const [i, b] of DEFAULT_BOOKS.entries()) {
       const c = await gfetch(CAL_API.slice(0, -1), { method: 'POST', json: { summary: b.name, timeZone: 'Asia/Taipei', description: '由人脈曆 App 建立' } });
@@ -2949,6 +2965,14 @@ async function ensureBooks() {
   } catch (e) { status('建立行事曆失敗：' + e.message, 4000); }
   finally { booksBusy = false; }
 }
+// 試算表裡的行事曆名稱若和 Google 日曆不同，以試算表為準改 Google 日曆（名稱有變動才檢查）
+async function syncBookNames() {
+  const bs = books().filter(b => b.cal !== 'primary'), sig = bs.map(b => b.cal + '=' + b.name).join('|');
+  try { if (localStorage.getItem('booksName') === sig) return; localStorage.setItem('booksName', sig); } catch (e) { return; }
+  try {
+    for (const b of bs) { const u = CAL_API + encodeURIComponent(b.cal), c = await gfetch(u); if (c.summary !== b.name) await gfetch(u, { method: 'PATCH', json: { summary: b.name } }); }
+  } catch (e) { try { localStorage.removeItem('booksName'); } catch (x) {} }
+}
 async function saveBook(b, patch) {
   const row = padRow(b.row ? b.row.slice() : [uid('B'), b.name, b.cal, b.color, '[]', '9', ''], SHEETS['行事曆'].length);
   if (patch.name != null) row[1] = patch.name; if (patch.color != null) row[3] = patch.color; if (patch.labels) row[4] = JSON.stringify(patch.labels);
@@ -2959,11 +2983,13 @@ async function saveBook(b, patch) {
   if (patch.name && b.cal !== 'primary' && patch.name !== b.name) await gfetch(CAL_API + encodeURIComponent(b.cal), { method: 'PATCH', json: { summary: patch.name } }).catch(() => {});
 }
 
-// 會面同步的行程放在哪本行事曆：設定值，否則「正工程司」，都沒有就主日曆
+// 公務行事曆：依名稱找，改成別的名稱就取 App 建的第一本（順序在前）
+const workBook = () => { const bs = books().filter(b => b.cal !== 'primary'); return bs.find(b => b.name === '公務' || b.name === '正工程司') || bs.find(b => b.name !== '私人') || null; };
+// 會面同步的行程放在哪本行事曆：設定值，否則「公務」，都沒有就主日曆
 function meetCal() {
   const bs = books();
   if (calSet.meet && bs.some(b => b.cal === calSet.meet)) return calSet.meet;
-  return (bs.find(b => b.name === '正工程司') || bs.find(b => b.cal === 'primary') || bs[0]).cal;
+  return (workBook() || bs.find(b => b.cal === 'primary') || bs[0]).cal;
 }
 function meetColor() { const l = bookOf(meetCal()).labels.find(x => /會面/.test(x[1])); return l ? { colorId: String(l[0]) } : {}; }
 // 搬移行程：用 Google 日曆的 move，事件 ID 不變（會面紀錄的連結不會斷）；重複行程整個系列一起搬
@@ -3446,7 +3472,7 @@ function renderCalSet() {
     const mv = el('div', { className: 'evsec' }, el('h3', { textContent: '搬移行程' }), el('p', { className: 'mute', style: 'margin:0', textContent: '把一本行事曆的行程整批搬到另一本。事件本身不變（會面紀錄的連結、提醒、重複設定都保留）；別人邀請的、Gmail 自動建立的不能搬，會略過。' }));
     const fs = el('select'), ts = el('select');
     for (const b of books()) { fs.append(el('option', { value: b.cal, textContent: b.name })); ts.append(el('option', { value: b.cal, textContent: b.name })); }
-    fs.value = 'primary'; ts.value = (books().find(b => b.name === '正工程司') || books().find(b => b.cal !== 'primary')).cal;
+    fs.value = 'primary'; ts.value = (workBook() || books().find(b => b.cal !== 'primary')).cal;
     const go = el('button', { type: 'button', className: 'small', textContent: '檢查要搬的行程' }), out = el('div', { className: 'mute', style: 'margin-top:8px' });
     let plan = null;
     go.onclick = async () => {
@@ -3467,7 +3493,7 @@ function renderCalSet() {
             catch (x) { bad.push(`${e.summary || '（無標題）'}：${x.message}`); }
             if ((n + bad.length) % 5 === 0) out.textContent = `搬移中… ${n + bad.length} / ${plan.ok.length}`;
           }
-          if (fs.value === 'primary' && calSet.meet !== ts.value && (books().find(b => b.name === '正工程司')?.cal === ts.value)) { calSet.meet = ts.value; saveCalSet(); }
+          if (fs.value === 'primary' && calSet.meet !== ts.value && (workBook()?.cal === ts.value)) { calSet.meet = ts.value; saveCalSet(); }
           out.textContent = `完成：搬了 ${n} 筆` + (bad.length ? `，${bad.length} 筆失敗：${bad.slice(0, 5).join('；')}` : '。');
           plan = null; go.textContent = '檢查要搬的行程'; calDrop(); evCache.clear();
         }
@@ -3478,7 +3504,7 @@ function renderCalSet() {
     mv.append(el('div', { className: 'two' }, el('label', { className: 'f' }, '從', fs), el('label', { className: 'f' }, '搬到', ts)), el('div', { className: 'row' }, go), out);
     box.append(mv);
   }
-  if (token && hasCal() && !hasBooks()) box.append(el('p', { className: 'note', textContent: '「正工程司」「私人」行事曆尚未啟用：回到行事曆按「重新登入」並允許即可。' }));
+  if (token && hasCal() && !hasBooks()) box.append(el('p', { className: 'note', textContent: '「公務」「私人」行事曆尚未啟用：回到行事曆按「重新登入」並允許即可。' }));
   for (const b of books()) {
     const sec = el('div', { className: 'evsec' });
     const nm = el('input', { type: 'text', value: b.name, ariaLabel: '行事曆名稱' });
