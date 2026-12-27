@@ -1,11 +1,12 @@
 'use strict';
 {
 /* ================= 版本 ================= */
-const APP_VERSION = '2.20.0';
+const APP_VERSION = '2.21.0';
 const SCRIPT_NEED = '2.9.4'; // 需要的 Apps Script 版本
 const pendWebs = new Map(); // 排隊存檔中的名片帶的網路資訊（姓名 → web）
 const APP_DATE = '2026-12-27';
 const CHANGES = [
+  'v2.21.0（2026-12-27）：查詢可同時找行程、會面、人物與單位並分組顯示，可依行事曆與行程標籤篩選，結果可匯出 CSV；行程詳情新增「複製行程」；桌機新增或編輯行程時，月曆先顯示虛線的暫定行程',
   'v2.20.0（2026-12-27）：登出時清除這台裝置上的人物、會面、行程與圖片暫存（雲端資料不動；有未上傳的資料會先提醒）；會面同步的行程預設放「公務」行事曆，改名或換裝置都不受影響；App 裡改過的行事曆名稱會同步到 Google 日曆',
   'v2.19.0（2026-12-27）：桌機行事曆放到全版，格子與每天顯示的行程數隨視窗大小調整；點行程或新增行程時，右側面板滑入、月曆留在旁邊；週檢視改為時間軸（整天列、目前時間線、點空白處新增）；側欄可收合；名片、行程、會面清單加上分隔線與類型符號，標籤改莫蘭迪藍、重點摘要改莫蘭迪深綠',
   'v2.18.0（2026-12-24）：桌機／寬螢幕版面：選單移到左側；螢幕夠寬時右邊多一個側欄，可切換「行程」（預設，顯示選取那天的行程）、「名片」（找人、看名片與會面紀錄）、「會面」（最近的會面）；點月曆上的會面行程，側欄直接顯示參加者的名片。手機版不變',
@@ -296,6 +297,7 @@ function show(v) {
   $('nav').classList.toggle('hide', !(TABS.includes(v) || v === 'person' || v === 'group'));
   $('side').classList.toggle('hide', !(TABS.includes(v) || v === 'person' || v === 'group' || v === 'review' || v === 'docs'));
   for (const b of document.querySelectorAll('nav button')) b.setAttribute('aria-current', b.dataset.tab === v);
+  $('btnBackTop').textContent = '返回';
   $('btnBackTop').classList.toggle('hide', !['review', 'person', 'group', 'docs'].includes(v));
   $('title').textContent = { review: '確認名片', person: '人物', group: '單位／事項', docs: '確認文件辨識', meet: '會面紀錄', cal: '行事曆', search: '查詢', settings: '設定' }[v] || '名片';
   scrollTo(0, 0);
@@ -314,8 +316,8 @@ function tabAnim(a, b) {
   sec.classList.remove('inL', 'inR'); void sec.offsetWidth; sec.classList.add(j > i ? 'inL' : 'inR');
   setTimeout(() => sec.classList.remove('inL', 'inR'), 300);
 }
-for (const b of document.querySelectorAll('nav button')) b.onclick = () => show(b.dataset.tab);
-$('btnBackTop').onclick = () => { if (view === 'cal') { calMode = calMode === 'edit' && calEditing ? 'detail' : 'month'; renderCal(); return; } if (view === 'review') { cur = null; show('cards'); } else if (view === 'docs') show('meet'); else if (hist.length) { const [k, id] = hist.pop(); if (k === 'p') openPerson(id, null, 'back'); else openGroup(id, 'back'); } else show(backTo); };
+for (const b of document.querySelectorAll('nav button')) b.onclick = () => { if (calFrom) { calFrom = ''; if (calMode === 'detail') calMode = 'month'; } show(b.dataset.tab); };
+$('btnBackTop').onclick = () => { if (view === 'cal' && calFrom) { calFrom = ''; calMode = 'month'; show('search'); return; } if (view === 'cal') { calMode = calMode === 'edit' && calEditing ? 'detail' : 'month'; renderCal(); return; } if (view === 'review') { cur = null; show('cards'); } else if (view === 'docs') show('meet'); else if (hist.length) { const [k, id] = hist.pop(); if (k === 'p') openPerson(id, null, 'back'); else openGroup(id, 'back'); } else show(backTo); };
 
 /* ================= 資料：本機快取 + 雲端同步 ================= */
 function emptyD() { return { people: [], cards: [], meets: [], parts: [], atts: [], rels: [], orgs: [], mems: [], mlinks: [], profs: [], books: [] }; }
@@ -2798,7 +2800,7 @@ for (const b of document.querySelectorAll('[data-range]')) b.onclick = () => {
   if (b.dataset.range === 'year') a = new Date(n.getFullYear(), 0, 1);
   $('sFrom').value = ymd(a); $('sTo').value = ymd(z); runSearch();
 };
-$('sClear').onclick = () => { $('sQ').value = ''; $('sFrom').value = ''; $('sTo').value = ''; $('sTag').value = ''; $('sGrp').value = ''; runSearch(); };
+$('sClear').onclick = () => { $('sQ').value = ''; $('sFrom').value = ''; $('sTo').value = ''; $('sTag').value = ''; $('sGrp').value = ''; $('sBook').value = ''; $('sLabel').value = ''; sMore = {}; runSearch(); };
 let sT;
 for (const id of ['sQ', 'sFrom', 'sTo', 'sTag', 'sGrp']) $(id).addEventListener('input', () => { clearTimeout(sT); sT = setTimeout(runSearch, 200); });
 
@@ -2808,37 +2810,116 @@ function hl(text, q) {
   const a = Math.max(0, i - 20);
   return el('span', {}, (a ? '…' : '') + s.slice(a, i), el('mark', { textContent: s.slice(i, i + q.length) }), s.slice(i + q.length, i + q.length + 60));
 }
+/* ---------- 查詢：行程、會面、人物、單位一起找，分組顯示 ---------- */
+let sKind = 'all', sMore = {}, sHits = null, evPool = null, evPoolBusy = '';
+const visText = e => norm([e.summary, e.location, e.desc].join(' '));
+// 行程的搜尋範圍：有選日期就用日期；沒選就前後各一年
+function evRange(from, to) { const t = today(); return [from || (to && to < t ? addDays(to, -365) : addDays(t, -365)), to || (from && from > t ? addDays(from, 365) : addDays(t, 365))]; }
+// 取得範圍內的行程；讀取中先回傳 null，讀完自動重畫
+function evsForSearch(a, b) {
+  const sig = books().map(x => x.cal).join('|');
+  if (evPool && evPool.sig === sig && evPool.a <= a && evPool.b >= b && Date.now() - evPool.t < 300000) return evPool;
+  if (!token || !hasCal()) { // 沒登入：用這台裝置上已有的月份
+    const m = new Map(); for (const v of calData.values()) for (const e of v.evs) m.set(e.cal + e.id, e);
+    return { evs: [...m.values()], off: true };
+  }
+  const key = a + b + sig; if (evPoolBusy === key) return null; evPoolBusy = key;
+  (async () => {
+    const evs = [], bad = [];
+    await Promise.all(books().map(async bk => { try { evs.push(...(await listEvents(bk.cal, new Date(a + 'T00:00:00'), new Date(addDays(b, 1) + 'T00:00:00'))).map(e => normEv(e, bk.cal))); } catch (e) { bad.push(bk.name); } }));
+    evPool = { a, b, sig, evs, bad, t: Date.now() };
+  })().finally(() => { if (evPoolBusy === key) evPoolBusy = ''; if (view === 'search') runSearch(); });
+  return null;
+}
+function fillEvFilters() {
+  const b = $('sBook'), l = $('sLabel'), bv = b.value, lv = l.value, bs = books();
+  b.textContent = ''; b.append(el('option', { value: '', textContent: '全部' }), ...bs.map(x => el('option', { value: x.cal, textContent: x.name })));
+  b.value = bs.some(x => x.cal === bv) ? bv : '';
+  l.textContent = ''; l.append(el('option', { value: '', textContent: '全部' }));
+  for (const x of bs) if (x.labels.length && (!b.value || b.value === x.cal)) { const g = el('optgroup', { label: x.name }); for (const [id, n] of x.labels) g.append(el('option', { value: x.cal + '|' + id, textContent: n })); l.append(g); }
+  l.value = [...l.options].some(o => o.value === lv) ? lv : '';
+}
+function searchRow(x) { // 行程列
+  const e = x.ev, lb = labelOf(e), bk = bookOf(e.cal);
+  const it = el('div', { className: 'item', role: 'button', tabIndex: 0 }, el('i', { className: 'cbarv', style: `background:${colorOf(e)}` }), ico(x.row ? 'meet' : 'ev', 'type'),
+    el('div', {}, el('b', {}, hl(e.summary.replace(/^會面：/, ''), $('sQ').value.trim())), meta('clock', (e.sd === e.ed ? e.sd : `${e.sd} 至 ${e.ed}`) + (e.allDay ? '（全天）' : ` ${e.st}–${e.et}`)), e.location ? meta('pin', e.location) : null,
+      el('div', { className: 'htags' }, el('span', { className: 'htag', textContent: bk.name + (lb ? '・' + lb : '') }))));
+  it.onclick = () => { calFrom = 'search'; calSel = e.sd; calMonth = new Date(+e.sd.slice(0, 4), +e.sd.slice(5, 7) - 1, 1); calCur = { ev: e, rowId: x.row?.[0] || '' }; calMode = 'detail'; show('cal'); };
+  it.onkeydown = ev => { if (ev.key === 'Enter') it.onclick(); };
+  return it;
+}
 function runSearch() {
-  const box = $('sResults'); box.textContent = '';
+  const box = $('sResults'); box.textContent = ''; sHits = null; $('sCsv').classList.add('hide');
+  fillEvFilters();
+  for (const b of document.querySelectorAll('#sKinds button')) b.setAttribute('aria-pressed', b.dataset.k === sKind);
   if (!ready) { $('sCount').textContent = '登入並載入資料後即可查詢。'; return; }
-  const raw = $('sQ').value.trim(), q = norm(raw), qd = digits(raw), from = $('sFrom').value, to = $('sTo').value, tag = $('sTag').value, grp = $('sGrp').value;
-  if (!q && !from && !to && !tag && !grp) { $('sCount').textContent = '輸入關鍵字，或選日期區間、標籤。'; return; }
-  const out = [];
-  for (const e of ents.values()) {
+  const raw = $('sQ').value.trim(), q = norm(raw), qd = digits(raw), from = $('sFrom').value, to = $('sTo').value, tag = $('sTag').value, grp = $('sGrp').value, bk = $('sBook').value, lab = $('sLabel').value;
+  if (!q && !from && !to && !tag && !grp && !bk && !lab) { $('sCount').textContent = '輸入關鍵字，或選日期區間、標籤、行事曆。行程、會面、人物會一起找。'; return; }
+  const inR = d => (!from || d >= from) && (!to || d <= to), evOnly = !!(bk || lab);
+  const tagOk = mid => !tag || D.parts.some(p => p[0] === mid && ents.get(pidKey.get(p[1]))?.tags.has(tag));
+  const grpOk = mid => !grp || (mOrgs.get(mid) || []).includes(grp) || D.parts.some(p => p[0] === mid && ents.get(pidKey.get(p[1]))?.orgs.some(o => o.gid === grp));
+  /* 人物 */
+  const ppl = [];
+  if (!evOnly) for (const e of ents.values()) {
     if (!e.name) continue;
     if (tag && !e.tags.has(tag)) continue;
     if (grp && !e.orgs.some(o => o.gid === grp) && !e.meets.some(m => (mOrgs.get(m[0]) || []).includes(grp))) continue;
     let ms = e.meets;
-    if (from || to) { ms = ms.filter(m => { const d = String(m[1]).slice(0, 10); return (!from || d >= from) && (!to || d <= to); }); if (!ms.length) continue; }
+    if (from || to) { ms = ms.filter(m => inR(String(m[1]).slice(0, 10))); if (!ms.length) continue; }
     let snip = null, hit = !q;
     if (q) {
       if (e.text.includes(q) || (qd.length >= 4 && e.phones.some(p => p.includes(qd)))) hit = true;
       const mm = ms.find(m => norm([m[2], m[3], m[4], m[5], ...meetOrgNames(m[0]), ...D.atts.filter(a => a[1] === m[0]).map(a => a[4])].join(' ')).includes(q));
       if (mm) { hit = true; const r = raw.toLowerCase(); const src = [mm[5], mm[4], mm[3], mm[2], ...D.atts.filter(a => a[1] === mm[0]).map(a => a[4])].find(x => String(x || '').toLowerCase().includes(r)) || mm[5] || mm[4] || mm[3]; snip = el('span', { className: 'snip' }, `${String(mm[1]).slice(0, 10)}：`, hl(src, raw)); }
     }
-    if (!hit) continue;
-    out.push({ e, snip, last: ms.reduce((a, m) => (m[1] > a ? m[1] : a), '') });
+    if (hit) ppl.push({ e, snip, last: ms.reduce((a, m) => (m[1] > a ? m[1] : a), '') });
   }
-  out.sort((a, b) => (b.last || '').localeCompare(a.last || '') || b.e.cards.length - a.e.cards.length || a.e.name.localeCompare(b.e.name, 'zh-Hant'));
-  const gs = q ? [...orgs.values()].filter(g => norm(g.name + ' ' + g.note).includes(q)) : [];
-  for (const g of gs) { const it = el('div', { className: 'item' }, ico('org', 'type'), el('div', {}, el('b', { textContent: g.name }), el('span', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人` })), el('span', { className: 'when', textContent: '單位／事項' })); it.onclick = () => openGroup(g.id); box.append(it); }
-  $('sCount').textContent = (gs.length ? `${gs.length} 個單位／事項、` : '') + `找到 ${out.length} 人` + (out.length > 100 ? '，顯示前 100 位' : '');
-  for (const { e, snip, last } of out.slice(0, 100)) {
-    const it = el('div', { className: 'item' }, ico('ppl', 'type'), el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: e.org }), snip), el('span', { className: 'when', textContent: last ? last.slice(0, 10) : '' }));
-    it.onclick = () => openPerson(e.key, 'search');
-    box.append(it);
+  ppl.sort((a, b) => (b.last || '').localeCompare(a.last || '') || b.e.cards.length - a.e.cards.length || a.e.name.localeCompare(b.e.name, 'zh-Hant'));
+  const gs = q && !evOnly ? [...orgs.values()].filter(g => norm(g.name + ' ' + g.note).includes(q)) : [];
+  /* 會面 */
+  const mts = evOnly ? [] : D.meets.filter(m => inR(String(m[1]).slice(0, 10)) && tagOk(m[0]) && grpOk(m[0]) &&
+    (!q || norm([m[2], m[3], m[4], m[5], ...partNames(m[0]), ...meetOrgNames(m[0]), ...D.atts.filter(a => a[1] === m[0]).map(a => a[4])].join(' ')).includes(q)))
+    .sort((a, b) => String(b[1]).localeCompare(String(a[1])));
+  /* 行程 */
+  const [a, b] = evRange(from, to), pool = evsForSearch(a, b), mi = meetIndex(), shown = new Set(mts.map(m => m[0]));
+  let evs = [];
+  if (pool) evs = pool.evs.filter(e => e.ed >= a && e.sd <= b && (!bk || e.cal === bk) && (!lab || lab === e.cal + '|' + e.colorId) && (!q || visText(e).includes(q)))
+    .map(ev => ({ ev, row: mi.get(ev.id) || null })).filter(x => (!tag && !grp) || (x.row && tagOk(x.row[0]) && grpOk(x.row[0])));
+  const evAll = evs; if (sKind === 'all') evs = evs.filter(x => !x.row || !shown.has(x.row[0])); // 已列在會面的不重複
+  const td = today(), next = evs.filter(x => x.ev.ed >= td).sort((p, r) => p.ev.sd.localeCompare(r.ev.sd) || p.ev.st.localeCompare(r.ev.st)), past = evs.filter(x => x.ev.ed < td).sort((p, r) => r.ev.sd.localeCompare(p.ev.sd) || r.ev.st.localeCompare(p.ev.st));
+  sHits = { ppl, mts, evs: evAll };
+  /* 畫面 */
+  const n = { ev: evAll.length, mt: mts.length, pp: ppl.length + gs.length };
+  $('sCount').textContent = `行程 ${pool ? n.ev : '讀取中…'}・會面 ${n.mt}・人物與單位 ${n.pp}` + (pool?.bad?.length ? `（${pool.bad.join('、')}讀不到）` : pool?.off ? '（未登入，行程只找這台裝置上已有的月份）' : from || to ? '' : '。行程找前後各一年，要找更早的請選日期');
+  $('sCsv').classList.toggle('hide', !(n.ev + n.mt + ppl.length) || !pool);
+  const sec = (key, title, rows, draw) => {
+    if (!rows.length) return;
+    const lim = sMore[key] || (sKind === 'all' ? 6 : 100);
+    box.append(el('h3', { className: 'sSec', textContent: `${title}（${rows.length}）` })); for (const r of rows.slice(0, lim)) box.append(draw(r));
+    if (rows.length > lim) { const m = el('button', { type: 'button', className: 'ghost small sMoreB', textContent: `再顯示（還有 ${rows.length - lim} 筆）` }); m.onclick = () => { sMore[key] = lim + 100; runSearch(); }; box.append(m); }
+  };
+  const on = k => sKind === 'all' || sKind === k;
+  if (on('ev')) { sec('next', '接下來的行程', next, searchRow); }
+  if (on('mt')) sec('mt', '會面紀錄', mts, meetEl);
+  if (on('pp')) {
+    sec('gs', '單位與事項', gs, g => { const it = el('div', { className: 'item' }, ico('org', 'type'), el('div', {}, el('b', { textContent: g.name }), el('span', { className: 'mute', textContent: `${g.type}・${g.mems.length} 人` }))); it.onclick = () => openGroup(g.id); return it; });
+    sec('pp', '人物', ppl, ({ e, snip, last }) => { const it = el('div', { className: 'item' }, ico('ppl', 'type'), el('div', {}, el('b', { textContent: e.name }), el('span', { className: 'mute', textContent: e.org }), snip), el('span', { className: 'when', textContent: last ? last.slice(0, 10) : '' })); it.onclick = () => openPerson(e.key, 'search'); return it; });
   }
+  if (on('ev')) sec('past', '過去的行程', past, searchRow);
+  if (!box.children.length && pool) box.append(el('p', { className: 'mute', textContent: '沒有符合的資料。' }));
 }
+for (const b of document.querySelectorAll('#sKinds button')) b.onclick = () => { sKind = b.dataset.k; sMore = {}; runSearch(); };
+$('sBook').onchange = runSearch; $('sLabel').onchange = runSearch;
+$('sCsv').onclick = () => {
+  if (!sHits) return;
+  const c = v => { let s = String(v ?? '').replace(/\r?\n/g, ' '); if (/^[=+\-@\t]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const rows = [['類型', '日期', '結束日期', '時間', '標題或姓名', '地點或單位', '行事曆', '標籤', '對象', '重點摘要']];
+  if (sKind === 'all' || sKind === 'ev') for (const { ev: e, row } of [...sHits.evs].sort((p, q) => p.ev.sd.localeCompare(q.ev.sd))) rows.push(['行程', e.sd, e.ed, e.allDay ? '全天' : `${e.st}–${e.et}`, e.summary, e.location, bookOf(e.cal).name, labelOf(e) || '', row ? partNames(row[0]).join('、') : '', '']);
+  if (sKind === 'all' || sKind === 'mt') for (const m of sHits.mts) rows.push(['會面', String(m[1]).slice(0, 10), '', String(m[1]).slice(11), m[3], m[2], '', meetOrgNames(m[0]).join('、'), partNames(m[0]).join('、'), m[5]]);
+  if (sKind === 'all' || sKind === 'pp') for (const { e, last } of sHits.ppl) rows.push(['人物', (last || '').slice(0, 10), '', '', e.name, e.org, '', '', '', '']);
+  const u = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(c).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  const l = el('a', { href: u, download: `人脈曆查詢_${today()}.csv` }); document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+};
 
 /* ================= 設定 ================= */
 $('ver').textContent = `v${APP_VERSION}（${APP_DATE} 更新）`;
@@ -2927,10 +3008,11 @@ let calMonth = (() => { const d = new Date(); return new Date(d.getFullYear(), d
 const deskQ = matchMedia('(min-width: 900px)'), wideQ = matchMedia('(min-width: 1200px)');
 let sidePref = null; try { sidePref = localStorage.getItem('sideOpen'); } catch (e) {}
 const sideOn = () => deskQ.matches && !$('side').classList.contains('hide') && (sidePref == null ? wideQ.matches : sidePref === '1');
+let calFrom = '';
 let calSel = today(), calMode = 'month', calCur = null, calEditing = null, calOnlyMeet = false, calLoading = false, calAgain = false, booksBusy = false;
 const calData = new Map(); // 'YYYY-MM' → { t, evs, hols, err }
 const monthKey = d => ymd(d).slice(0, 7);
-const calDrop = () => calData.clear();
+const calDrop = () => { calData.clear(); evPool = null; };
 
 // 行事曆清單：試算表的列＋（沒有設定列時）主日曆
 function books() {
@@ -3075,8 +3157,9 @@ function bdayMap() {
 // 某段期間要畫的項目：行程（附對應會面）、沒有對應行程的會面、假日、生日
 function itemsIn(a, b) {
   const { evs, hols } = evsFor(a, b), mi = meetIndex(), bm = bdayMap(), out = [];
-  const evIds = new Set(evs.map(e => e.id));
-  for (const e of evs) if (visOf(e.cal) && e.sd <= b && e.ed >= a) { const r = mi.get(e.id) || null; if (!calOnlyMeet || r) out.push({ k: 'ev', ev: e, row: r, sd: e.sd, ed: e.ed }); }
+  const evIds = new Set(evs.map(e => e.id)), tmp = draftItem();
+  if (tmp && tmp.sd <= b && tmp.ed >= a) out.push(tmp);
+  for (const e of evs) if (!(tmp?.ev.id && tmp.ev.id === e.id) && visOf(e.cal) && e.sd <= b && e.ed >= a) { const r = mi.get(e.id) || null; if (!calOnlyMeet || r) out.push({ k: 'ev', ev: e, row: r, sd: e.sd, ed: e.ed }); }
   for (const r of D.meets) { const d = meetDate(r); if (d < a || d > b) continue; const id = String(r[6] || '').replace(/^ext:/, ''); if (!id || !evIds.has(id)) out.push({ k: 'mt', ev: null, row: r, sd: d, ed: d }); }
   if (!calOnlyMeet) {
     if (calSet.hol) for (const h of hols) if (h.sd <= b && h.ed >= a) out.push({ k: 'hol', ev: h, row: null, sd: h.sd, ed: h.ed });
@@ -3089,10 +3172,10 @@ const dayList = (d, items) => items.filter(x => x.sd <= d && x.ed >= d).sort((p,
 const itemTitle = x => x.k === 'bd' ? x.names.join('、') + ' 生日' : x.ev ? x.ev.summary.replace(/^會面：/, '') : (x.row[3] || partNames(x.row[0]).join('、') || '會面');
 const itemColor = x => x.k === 'hol' ? '#d50000' : x.k === 'bd' ? '#e67c73' : x.ev ? colorOf(x.ev) : 'var(--acc)';
 const isSpan = x => x.k === 'hol' || x.k === 'bd' || x.ev?.allDay || x.sd !== x.ed;
-function openItem(x) { if (x.k === 'bd') return; calCur = { ev: x.ev, rowId: x.row?.[0] || '' }; calMode = 'detail'; renderCal(); scrollTo(0, 0); }
+function openItem(x) { if (x.k === 'bd' || x.k === 'tmp') return; if (deskQ.matches && !(calSel >= x.sd && calSel <= x.ed)) calSel = x.sd; calCur = { ev: x.ev, rowId: x.row?.[0] || '' }; calMode = 'detail'; renderCal(); scrollTo(0, 0); }
 
 /* ---------- 畫面 ---------- */
-function calBackBtn() { if (view === 'cal') $('btnBackTop').classList.toggle('hide', calMode === 'month' || deskQ.matches); }
+function calBackBtn() { if (view === 'cal') { $('btnBackTop').classList.toggle('hide', !calFrom && (calMode === 'month' || deskQ.matches)); $('btnBackTop').textContent = calFrom ? '返回查詢' : '返回'; } }
 async function renderCal(force) {
   if (view !== 'cal') return;
   const perm = !token || hasCal();
@@ -3179,7 +3262,7 @@ function drawMonth() {
       bar.onclick = ev => { ev.stopPropagation(); openItem(x); };
       bar.style.gridColumn = `${c0 + 1} / span ${c1 - c0 + 1}`; bar.style.gridRow = String(L + 2);
       bar.style.setProperty('--c', col);
-      if (x.row) bar.classList.add('mt');
+      if (x.row) bar.classList.add('mt'); if (x.k === 'tmp') bar.classList.add('tmp');
       wk.append(bar);
     }
     hidden.forEach((h, c) => { if (h) { const m = el('div', { className: 'cmore', textContent: `+${h}` }), md = addDays(a, c); m.onclick = ev => { ev.stopPropagation(); calSel = md; setSide(true); setSideTab('day'); drawMonth(); }; m.style.gridColumn = String(c + 1); m.style.gridRow = String(LANES + 2); wk.append(m); } });
@@ -3284,6 +3367,7 @@ function renderEvDetail() {
       acts.append(eb, db);
       if (e.rec) { const da = el('button', { type: 'button', className: 'ghost small', textContent: '刪除整個系列' }); da.onclick = () => delEv(e, da, true); acts.append(da); }
     }
+    const cp = el('button', { type: 'button', className: 'ghost small', textContent: '複製行程' }); cp.onclick = () => copyEv(e, r, appMade); acts.append(cp);
     if (e.link) acts.append(el('a', { href: e.link, target: '_blank', rel: 'noopener noreferrer', className: 'btn ghost small', textContent: '在 Google 日曆開啟' }));
     box.append(acts);
   }
@@ -3384,6 +3468,27 @@ function openEvEdit(e) {
   ceLabels(); ceToggle();
   calMode = 'edit'; renderCal(); scrollTo(0, 0);
 }
+// 複製行程：帶入內容開新表單，存檔才會建立
+function copyEv(e, r, appMade) {
+  openEvEdit(null); if (calMode !== 'edit') return;
+  $('ceHead').textContent = '複製行程'; $('ceScanBox').classList.add('hide');
+  if (books().some(b => b.cal === e.cal)) $('ceBook').value = e.cal;
+  ceColor = String(e.colorId || ''); $('ceTitle').value = e.summary.replace(/^會面：/, '');
+  $('ceAllDay').checked = e.allDay; $('ceSD').value = e.sd; $('ceED').value = e.ed;
+  if (!e.allDay) { $('ceST').value = e.st; $('ceET').value = e.et; }
+  $('cePlace').value = e.location; $('ceNote').value = appMade ? '' : e.desc;
+  if (r) { ceParts = meetFromRow(r).parts; renderCeParts(); }
+  ceLabels(); ceToggle(); if (deskQ.matches) drawCal();
+  status('已帶入內容，改好日期再存檔', 2500);
+}
+// 桌機：表單開著時，月曆上先顯示暫定的行程
+function draftItem() {
+  if (!deskQ.matches || view !== 'cal' || calMode !== 'edit') return null;
+  const sd = $('ceSD').value; if (!sd) return null;
+  const ad = $('ceAllDay').checked, ed = $('ceED').value >= sd ? $('ceED').value : sd;
+  return { k: 'tmp', row: null, sd, ed, ev: { id: calEditing?.id || '', cal: $('ceBook').value, summary: $('ceTitle').value.trim() || '（新行程）', location: $('cePlace').value, desc: '', allDay: ad, sd, ed, st: ad ? '' : $('ceST').value || '09:00', et: ad ? '' : $('ceET').value || '10:00', colorId: ceColor } };
+}
+{ let t; const f = () => { clearTimeout(t); t = setTimeout(() => { if (draftItem()) drawCal(); }, 120); }; for (const k of ['input', 'change', 'click']) $('calEdit').addEventListener(k, f); }
 function ceToggle() {
   const ad = $('ceAllDay').checked;
   for (const x of document.querySelectorAll('#calEdit .ceTime')) x.classList.toggle('hide', ad);
@@ -3804,7 +3909,7 @@ function drawTimeWeek() {
     const c0 = Math.max(0, dayDiff(a, x.sd)), c1 = Math.min(6, dayDiff(a, x.ed));
     let L = 0; while (lanes[L]?.slice(c0, c1 + 1).some(Boolean)) L++;
     lanes[L] = lanes[L] || new Array(7).fill(false); for (let c = c0; c <= c1; c++) lanes[L][c] = true;
-    const bar = el('div', { className: 'cbar solid' + (x.sd < a ? ' cont' : '') + (x.ed > b ? ' more' : ''), title: itemTitle(x) }, el('span', { className: 't', textContent: itemTitle(x) }));
+    const bar = el('div', { className: 'cbar solid' + (x.sd < a ? ' cont' : '') + (x.ed > b ? ' more' : '') + (x.k === 'tmp' ? ' tmp' : ''), title: itemTitle(x) }, el('span', { className: 't', textContent: itemTitle(x) }));
     bar.style.gridColumn = `${c0 + 2} / span ${c1 - c0 + 1}`; bar.style.gridRow = String(L + 1); bar.style.setProperty('--c', itemColor(x));
     bar.onclick = () => openItem(x); all.append(bar);
   }
@@ -3821,7 +3926,7 @@ function drawTimeWeek() {
     for (const g of evs) { if (g.s >= end) { flush(); end = -1; } let c = 0; while (grp.some(o => o.c === c && o.e > g.s)) c++; g.c = c; grp.push(g); end = Math.max(end, g.e); } flush();
     for (const g of evs) {
       const place = g.x.ev?.location || g.x.row?.[2] || '';
-      const c = el('div', { className: 'tgev', title: itemTitle(g.x) }, el('b', { textContent: itemTitle(g.x) }), el('span', { textContent: `${timeKey(g.x, d)}${g.x.ev ? '–' + g.x.ev.et : ''}` }), place ? el('span', { textContent: place }) : null);
+      const c = el('div', { className: 'tgev' + (g.x.k === 'tmp' ? ' tmp' : ''), title: itemTitle(g.x) }, el('b', { textContent: itemTitle(g.x) }), el('span', { textContent: `${timeKey(g.x, d)}${g.x.ev ? '–' + g.x.ev.et : ''}` }), place ? el('span', { textContent: place }) : null);
       c.style.cssText = `top:${g.s / 60 * HPX}px;height:${(g.e - g.s) / 60 * HPX - 2}px;left:${g.c / g.n * 100}%;width:calc(${100 / g.n}% - 4px)`; c.style.setProperty('--c', itemColor(g.x));
       c.onclick = ev => { ev.stopPropagation(); openItem(g.x); }; col.append(c);
     }

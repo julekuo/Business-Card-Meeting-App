@@ -282,6 +282,10 @@ body{overflow-x:hidden}
 .f.fsum{color:var(--sumc);font-weight:700}
 .pre.sum{color:var(--sumc);border-left:3px solid color-mix(in srgb,var(--sumc) 45%,transparent);padding-left:10px;margin-top:4px}
 .cbar .tm{display:none}
+.sSec{font-size:14px;margin:16px 0 2px;padding-bottom:6px;color:var(--tagc);border-bottom:2px solid color-mix(in srgb,var(--tagc) 30%,transparent)}
+.sMoreB{width:100%;margin:8px 0}
+.list .item .cbarv{flex:none;width:4px;align-self:stretch;border-radius:2px}
+.cbar.tmp,.calfull .cbar.tmp:not(.solid),.tgev.tmp{outline:2px dashed var(--c);outline-offset:-2px;background:color-mix(in srgb,var(--c) 22%,var(--card));color:var(--title);pointer-events:none}
 @keyframes mInL{from{transform:translateX(36px);opacity:.15}to{transform:none;opacity:1}}
 @keyframes mInR{from{transform:translateX(-36px);opacity:.15}to{transform:none;opacity:1}}
 .mInL{animation:mInL .24s cubic-bezier(.2,.8,.2,1)}
@@ -603,9 +607,9 @@ body{overflow-x:hidden}
   <!-- 查詢 -->
   <section class="hide" id="v-search">
     <div class="card">
-      <input type="search" id="sQ" placeholder="姓名、單位、職稱、談過的內容…" autocomplete="off" style="margin:0">
+      <input type="search" id="sQ" placeholder="姓名、單位、行程、談過的內容…" autocomplete="off" style="margin:0">
       <div class="two">
-        <label class="f">見面日期 從<input type="date" id="sFrom"></label>
+        <label class="f">日期 從<input type="date" id="sFrom"></label>
         <label class="f">到<input type="date" id="sTo"></label>
       </div>
       <div class="row">
@@ -616,12 +620,18 @@ body{overflow-x:hidden}
         <button class="link" type="button" id="sClear">清除條件</button>
       </div>
       <div class="two">
-        <label class="f">標籤<select id="sTag"><option value="">全部</option></select></label>
+        <label class="f">人物標籤<select id="sTag"><option value="">全部</option></select></label>
         <label class="f">單位／事項<select id="sGrp"><option value="">全部</option></select></label>
+        <label class="f">行事曆（只找行程）<select id="sBook"><option value="">全部</option></select></label>
+        <label class="f">行程標籤（只找行程）<select id="sLabel"><option value="">全部</option></select></label>
       </div>
     </div>
     <div class="card">
-      <p class="mute" id="sCount" style="margin-top:0"></p>
+      <div class="row" style="margin:0 0 8px;justify-content:space-between">
+        <span class="seg noswipe" id="sKinds"><button type="button" data-k="all">全部</button><button type="button" data-k="ev">行程</button><button type="button" data-k="mt">會面</button><button type="button" data-k="pp">人物</button></span>
+        <button type="button" class="ghost small hide" id="sCsv">匯出 CSV</button>
+      </div>
+      <p class="mute" id="sCount" style="margin-top:0;font-size:13px"></p>
       <div class="list" id="sResults"></div>
     </div>
   </section>
