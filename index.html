@@ -18,7 +18,7 @@ try { const t = JSON.parse(localStorage.getItem('uiTheme') || '{}'), r = documen
 <meta name="apple-mobile-web-app-title" content="人脈曆">
 <title>人脈曆</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon-v2.png">
 <style>
 :root{--bg:#f6f4ee;--ink:#1d2a33;--mute:#5d6b75;--brand:#173f5f;--acc:#d6782e;--card:#fff;--line:#e2ded3;--ok:#2e7d4f;--bad:#b3261e;--nav:64px}
 @media(prefers-color-scheme:dark){:root:not(.light){--bg:#0f1a22;--ink:#e9eef1;--mute:#9aa9b3;--brand:#2b6a96;--card:#16242e;--line:#26363f}}
@@ -393,7 +393,7 @@ body{overflow-x:hidden}
 </style>
 </head>
 <body>
-<header><img src="icon-192.png" alt=""><h1 id="title">名片</h1><button class="hide" id="btnBackTop" type="button">返回</button><button id="btnSide" type="button" title="顯示或收合右側欄">側欄</button></header>
+<header><img src="icon-192-v2.png" alt=""><h1 id="title">名片</h1><button class="hide" id="btnBackTop" type="button">返回</button><button id="btnSide" type="button" title="顯示或收合右側欄">側欄</button></header>
 <div id="loginBar" class="hide"><span>Google 登入已過期。未存檔的資料都保存在手機上，不會遺失。</span><button type="button" id="btnLoginBar" disabled>重新登入</button></div>
 <main>
   <section class="card hide" id="v-setup"><h2>尚未設定</h2><p class="mute">請在 <code>config.js</code> 填入 Google 用戶端 ID。</p></section>
